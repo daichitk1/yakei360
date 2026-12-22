@@ -1,0 +1,8 @@
+{
+  "name": "yakei360",
+  "version": "1.0.0",
+  "private": true,
+  "description": "夜景360：横浜と東京の夜景スポットを3Dで見るサイト",
+  "scripts": { "build": "python3 build.py" },
+  "dependencies": { "esbuild": "^0.28.2", "three": "^0.170.0" }
+}
