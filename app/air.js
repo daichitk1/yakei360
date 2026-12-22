@@ -28,7 +28,30 @@ vec3 room(vec2 q,vec3 vd,vec2 sz,float s,vec3 lc){ // 室内の奥行き：天�
   float D=4.5+3.*h1(vec2(s,3.));vec3 o=vec3(q*sz,0.),d=vd/max(vd.z,.02)*1.;float tz=D;vec2 e=o.xy+d.xy*D;float ty=d.y>0.?(sz.y-o.y)/d.y:-o.y/min(d.y,-1e-4);float tx=d.x>0.?(sz.x-o.x)/max(d.x,1e-4):-o.x/min(d.x,-1e-4);float t=min(tz,min(tx,ty));vec3 h=o+d*t;
   float back=.62+.3*vn(h.xy*1.3+s*9.),c;if(t==ty){if(d.y>0.){vec2 g=abs(fract(h.xz/vec2(1.8,2.4)+s)-.5);c=.55+2.6*step(g.x,.13)*step(g.y,.36);}else{vec2 k=h.xz/vec2(1.5,2.1)+s*7.;float ds=step(abs(fract(k.x)-.5),.32)*step(abs(fract(k.y)-.5),.30);c=.36+.42*ds*h1(floor(k)+s);}}else c=t==tx?.5:back*(.75+.35*h.y/sz.y);
   c*=1.-.4*smoothstep(0.,1.1,1.1-h.y)*step(.35,h1(floor(h.xz*.7)+s));return lc*c;}
-float gSh=1.;
+float gSh=1.,gK=0.,gMw=1.;vec3 gA=vec3(.5);uniform float uFn;
+// 壁の色：壁の部分だけ建物ごとの色を乗せる
+
+// 立体で作って光を計算した壁の部品（点灯・消灯・奥行き）を、実在の壁に割り付ける
+vec3 gAl(vec3 alb){return gA*mix(vec3(.62),alb*1.75,gMw);}
+uniform sampler2D tFA,tFB,tFM;uniform float uFz;
+float offOn(vec2 i,float sd,float occ,out float br){float hf=h1(vec2(i.y,sd*3.7)),fo=(hf<.20?.05:hf<.58?.42:.93)*occ;float zn=2.+floor(h1(vec2(i.y,sd+2.))*4.);vec2 z=vec2(floor(i.x/zn),i.y);float hb=h1(i+sd*17.3),zo=step(h1(z+sd*5.9),fo*1.12);br=(.55+.65*h1(z+sd*2.2+50.));return zo*step(hb,.93)+(1.-zo)*step(hb,.02);}
+void atlas(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,float side,vec4 s,inout vec3 e,inout float glass){
+  gK=0.;float R=ty<.5?(s.x<.4?2.:s.x<.75?0.:1.):ty<1.5?5.:ty<2.5?(side>.5?3.:4.):ty<3.5?6.:ty<5.5?1.:-1.;vec2 dx=dFdx(p),dy=dFdy(p);if(R<0.||p.y<0.||uFz<.5)return;
+  float bay=R<.5||R>1.5&&R<2.5?3.2:R<1.5?mix(2.9,3.5,s.y):R<4.5?mix(5.8,7.2,s.y):R<5.5?mix(2.8,3.7,s.y):mix(2.9,4.,s.z),fh=ty<.5?mix(3.8,4.2,s.y):ty<1.5?2.8:ty<2.5?2.95:ty<3.5?mix(3.4,3.9,s.y):3.3;
+  float gf=(ty<.5||ty>2.5&&ty<4.5)&&H>7.?4.2:0.;float late=1.-smoothstep(.36,.9,uLit);vec2 cs=vec2(bay,fh);float y=p.y-gf;bool gr=y<0.;if(gr){R=7.;cs=vec2(5.6,4.2);y=p.y;}if(W>.5)cs.x=W/max(1.,floor(W/cs.x+.4));
+  vec2 g=vec2(p.x,y)/cs,w=fw/cs;float mw=max(w.x,w.y);gK=(1.-smoothstep(.20,.50,mw))*uFz;if(gK<=0.)return;
+  float D=R>2.5&&R<4.5?1.35:R>6.5?.5:R>1.5&&R<2.5?.1:.28;vec2 du=dx/cs/8.,dv=dy/cs/8.;float pd=.5*exp2(max(0.,log2(mw*uFn)))/uFn;pd=min(pd,.2);
+  vec2 st=vec2(vd.x,vd.y)/max(vd.z,.45)*D/cs,q=g,i,f;float fr=smoothstep(.05,.012,mw);
+  #define CELL(q) i=floor(q);f=clamp(fract(q),pd,1.-pd);float vr=h1(i*vec2(1.91,2.33)+sd*3.3);float k=floor(vr*8.);if(R>6.5&&bu<.22)k=vr<.4?3.:vr<.7?5.:6.;vec2 uv=(vec2(k,R)+vec2(f.x,1.-f.y))/8.;
+  if(fr>0.){float z=0.,n=8.+8.*uHQ,ld=0.;for(float a=0.;a<16.;a+=1.){if(a>=n)break;vec2 t=g+st*z*fr;CELL(t)float hh=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;float dd=clamp((hh+D)/D,0.,1.);q=t;float df=dd-z;if(df<=.01){if(a>0.){float zz=z-1./n*clamp(-df/max(ld-df,.001),0.,1.);q=g+st*zz*fr;}break;}ld=df;z+=1./n;}}
+  CELL(q)vec2 a1=du*vec2(1,-1),a2=dv*vec2(1,-1);vec3 A=textureGrad(tFA,uv,a1,a2).rgb,B=textureGrad(tFB,uv,a1,a2).rgb,M=textureGrad(tFM,uv,a1,a2).rgb;A*=A;B*=B*3.;
+  float tp=gr?1.:step((i.y+.86)*cs.y+gf,H);float on,br=1.;vec3 tn=vec3(1);float h2=h1(i*1.37+sd*7.1+31.);
+  if(gr){on=step(h2,ty<.5?.30+.6*bu:.42+.62*bu)*mix(1.,.45,late);br=.75+.45*bu;}
+  else if(ty<.5||ty>4.5){on=offOn(i,sd,(ty<.5?mix(.42,1.,s.w)*(H>60.?1.:.86):.35)*mix(uLit,uLit*uLit,.5),br);}
+  else if(ty>2.5&&ty<3.5){on=offOn(i,sd,(.40+.45*bu)*mix(uLit,uLit*uLit,.5),br);}
+  else{float hf=R>2.5&&R<4.5?step(.505,f.x):0.;float hb=h1(vec2(i.x*2.+hf,i.y)+sd*17.3);float slow=floor(uTime*.011+hb*40.);if(hb>.92)hb=h1(vec2(hb,slow));float hm=(ty<1.5?.44:ty>3.5?.46:.52)*mix(.45,1.,uLit)*mix(.75,1.25,s.w)*(ty<1.5?step(.18,s.w)*1.1:1.);hm=mix(hm,hm*.38,late);on=step(hb,hm);float hc=h1(vec2(i.x*2.+hf,i.y)*1.7+sd*2.);br=mix(.38,1.1,hc);tn=mix(vec3(1.06,.95,.80),vec3(.92,1.,1.1),step(.72,fract(hc*7.)));
+    if(R>3.5&&R<4.5){float cr=step(.35,s.z)*mix(.7,1.,uLit);on=max(on,cr*step(.55,f.y)*.75);on=max(on,cr*.5);tn=mix(vec3(1),tn,.4);}}
+  e=mix(e,B*on*br*tn*tp*.92,gK);glass=mix(glass,M.g*(1.-min(on,1.))*tp,gK);gA=A;gA.r+=0.;gSh=mix(gSh,1.,gK);gMw=M.r;gK*=mix(.0,1.,tp);}
 vec3 facade(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,float side,out float glass){
   glass=0.;if(ty>6.5)return vec3(0);float s0=h1(vec2(sd,1.7)),s1=h1(vec2(sd,5.3)),s2=h1(vec2(sd,9.1)),s3=h1(vec2(sd,13.7));vec3 e=vec3(0);
   float bay=3.2,fh=4.,late=1.-smoothstep(.36,.9,uLit);if(ty>1.5&&ty<2.5&&H>58.)side=1.;vec4 r=vec4(.05,.95,.26,.78);vec3 lc=K40;
@@ -84,6 +107,7 @@ vec3 facade(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,fl
     else if(ty<1.5){vec2 q=p-vec2(W*.5*(.6+.8*s2),2.2);e+=K27*exp(-dot(q,q)*1.6)*step(.45,s1)*step(.5,side)*1.4;}
     else if(ty<2.5){e+=K32*hh*.30*step(hs,.4);}
     else if(ty>5.5&&ty<6.5){vec2 q=vec2((fract(p.x/19.)-.5)*19.,p.y-4.6);e+=mix(K22,K50,step(.5,s1))*exp(-dot(q,q)*.22)*.9;}}
+  atlas(p,W,H,ty,sd,bu,fw,vd,side,vec4(s0,s1,s2,s3),e,glass);
   // 繁華街の看板：袖看板と壁面
 #ifdef SIGNS
   float sfar=smoothstep(.22,.5,fw.x);

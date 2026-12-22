@@ -296,7 +296,7 @@ const ABOUT = [`<h2>このサイトについて</h2><p>横浜と東京の夜景�
   M = new Sky(N, coarse); M.lite = mem.get('open') === '1'; M.onMore = () => { need = 3; }; N.setTime(2); N.size(vw(), vh(), dpr); $('l-t').textContent = t('title'); $('l-p').textContent = t('load0'); compass(); document.title = t('title');
   cv.addEventListener('webglcontextlost', e => { e.preventDefault(); clearTimeout(gT); mem.set('open', '1'); fail(new Error('context lost'), () => location.reload()); });
   const hk = location.hash.slice(1), mc = mem.get('city'), mm = mem.get('mode'); if (W[mm]) S.mode = mm; const sk = /^sky-(yokohama|tokyo)$/.exec(hk); const c = sk ? sk[1] : INFO[hk] ? (CITY.tokyo.includes(hk) ? 'tokyo' : 'yokohama') : CITY[mc] ? mc : 'yokohama';
-  await setCity(c); measure(); requestAnimationFrame(loop); quality(); if (sk) fly(false); else if (INFO[hk]) go(hk, false); else if (!calm) setTimeout(() => shown()[0] && !S.spot && bin(shown()[0].k).catch(() => 0), 3000);
+  const fz = N.facades(() => { need = 3; }).catch(e => console.warn(e)); await setCity(c); window.yakei.fz = fz; measure(); requestAnimationFrame(loop); quality(); if (sk) fly(false); else if (INFO[hk]) go(hk, false); else if (!calm) setTimeout(() => shown()[0] && !S.spot && bin(shown()[0].k).catch(() => 0), 3000);
   document.fonts?.ready.then(() => { if (!S.spot) paint(); measure(); });
 })();
 window.yakei = { S, F, fly, land, flyStep, get LIST() { return LIST; }, go, leave, setCity, view, draw, get N() { return N; }, get M() { return M; }, parts, total, busy: () => busy, stop() { busy = true; } };

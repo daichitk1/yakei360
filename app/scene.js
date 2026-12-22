@@ -51,7 +51,7 @@ export class Night {
     this.scene = new THREE.Scene();
     this.u = {
       uTop: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() },
-      uAmb: { value: .1 }, uLit: { value: 1 }, uStreet: { value: 1 }, uStar: { value: 0 }, uTime: { value: 0 }, uSunAz: { value: 4.2 }, uFogD: { value: 9000 }, uPx: { value: 1000 }, uDpr: { value: 1 }, uRef1: { value: 1 }, uHaze: { value: 2.6e-5 }, uAlt0: { value: 0 }, uHQ: { value: small ? 0 : 1 }
+      uAmb: { value: .1 }, uLit: { value: 1 }, uStreet: { value: 1 }, uStar: { value: 0 }, uTime: { value: 0 }, uSunAz: { value: 4.2 }, uFogD: { value: 9000 }, uPx: { value: 1000 }, uDpr: { value: 1 }, uRef1: { value: 1 }, uHaze: { value: 2.6e-5 }, uAlt0: { value: 0 }, uHQ: { value: small ? 0 : 1 }, tFA: { value: null }, tFB: { value: null }, tFM: { value: null }, tFR: { value: null }, uFz: { value: 0 }, uFn: { value: small ? 128 : 256 }
     };
     this.t = 1; this.yaw = 0; this.pitch = 0; this.fov = 60;
     this.refl = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
@@ -61,6 +61,10 @@ export class Night {
     // 仕上げ：周辺をわずかに落とし、暗い空の縞を細かな粒で消す
     out.material.fragmentShader = fs.slice(0, end) + 'vec2 vq=vUv-.5;gl_FragColor.rgb*=1.-.30*dot(vq,vq)*1.2;float gr=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)+fract(sin(dot(gl_FragCoord.xy,vec2(39.346,11.135)))*24634.6345)-1.;float gl=dot(gl_FragColor.rgb,vec3(.33));gl_FragColor.rgb+=gr*(.0035+.020*sqrt(gl)*(1.-gl));}';
     this.setTime(1); this.addSky();
+    { const px = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255]), 1, 1); px.needsUpdate = true; for (const k of ['tFA', 'tFB', 'tFM', 'tFR']) this.u[k].value = px; }
+  }
+  async facades(done) { // 壁の部品の画像
+    const { get } = await readBin(`data/facade${this.small ? '-s' : ''}.json`), [a, b, m, r] = await Promise.all(['a', 'b', 'm', 'r'].map(k => texFrom(get(k)))); for (const t of [a, b, m, r]) t.anisotropy = this.small ? 4 : 12; this.u.tFA.value = a; this.u.tFB.value = b; this.u.tFM.value = m; this.u.tFR.value = r; this.u.uFz.value = 1; done?.();
   }
   setTime(t) {
     this.t = t; const i = Math.min(2, Math.floor(t)), f = t - i, a = TIMES[i], b = TIMES[i + 1], u = this.u, C = (x, y) => new THREE.Color(x).lerp(new THREE.Color(y), f), L = k => a[k] + (b[k] - a[k]) * f;
@@ -117,6 +121,7 @@ export class Night {
             else if(st<6.5){float g=exp(-v/(H*.7));e=vec3(1.,.83,.6)*(g*.55+.09)*(.8+.2*cos(p.x*1.4));vec4 w=win(p,vec2(3.2,4.),vec2(.42,.5),seed,.4*uLit,.3);e+=mid*w.x*.9;}
             else if(st<7.5){float g=exp(-v/(H*.7));e=vec3(1.,.5,.3)*(g*.6+.08);vec4 w=win(p,vec2(3.4,4.4),vec2(.36,.5),seed,.5,.0);e+=warm*w.x*.8;}
             else{vec4 w=win(p,vec2(3.2,4.),vec2(.7,.42),seed,.42*uLit,.55);e=mid*w.x*1.3;float tp=smoothstep(110.,235.,v);e+=vec3(.45,.62,1.)*tp*.34*(.7+.3*cos(p.x*.8));}
+            if(ty>=0.)c=mix(c,c/alb*gAl(alb)*1.2+gAl(alb)*vec3(.030,.028,.027)*uStreet,gK);
             c=mix(c,skyA*uAmb*(.55+.5*h1(floor(p/3.1)+seed)),gGl*.8);c*=1.-.22*gGl;
             // 足もとの店明かりと街灯の照り返し
             float shop=(st<.5||st>3.5)?.8:.4;float low=exp(-max(v,0.)/6.5);float fd=1.-.6*smoothstep(500.,3500.,d);e+=vec3(1.,.70,.42)*low*uStreet*.17*fd*shop*(.35+1.1*vn(vec2(p.x*.22,seed)));e+=vec3(1.,.76,.54)*exp(-max(v,0.)/24.)*.028*uStreet*fd;
@@ -216,7 +221,7 @@ export class Night {
     this.fore = foreground(this, head.fg, get('rl')); if (this.fore) G.add(this.fore);
     this.u.uFogD.value = 20000;
   }
-  clear() { if (!this.group) return; this.fore = null; this.scene.remove(this.group); this.group.traverse(o => { o.geometry?.dispose(); const m = o.material; if (m) { for (const k in m.uniforms) { const v = m.uniforms[k].value; if (v?.isTexture && v !== this.refl.texture && v !== this.treeTex) v.dispose(); } m.map?.dispose(); m.dispose(); } }); this.group = null; }
+  clear() { if (!this.group) return; this.fore = null; this.scene.remove(this.group); this.group.traverse(o => { o.geometry?.dispose(); const m = o.material; if (m) { for (const k in m.uniforms) { const v = m.uniforms[k].value; if (v?.isTexture && v !== this.refl.texture && v !== this.treeTex && !(this.u[k] && this.u[k].value === v)) v.dispose(); } m.map?.dispose(); m.dispose(); } }); this.group = null; }
   size(w, h, dpr) {
     this.w = w; this.h = h; this.dpr = dpr; this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
     const k = this.small ? .5 : .6; this.refl.setSize(Math.round(w * dpr * k), Math.round(h * dpr * k)); this.bloom.resolution.set(w * dpr / 2, h * dpr / 2);

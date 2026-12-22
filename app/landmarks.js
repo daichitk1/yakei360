@@ -38,27 +38,49 @@ export function landmarks(N, city, eye, map) {
   };
   /* 展望台などの胴まわり */
   const drum = (x, z, y, h, r0, r1, n, col, lit) => { for (let i = 0; i < n; i++) { const a = i / n * 6.2832, b = (i + 1) / n * 6.2832, q = (r, t, yy) => V(x + Math.sin(t) * r, yy, z - Math.cos(t) * r); quad(q(r0, a, y), q(r1, a, y + h), q(r1, b, y + h), q(r0, b, y), col); quad(V(x, y + h, z), q(r1, a, y + h), q(r1, b, y + h), V(x, y + h, z), col.map(v => v * .4)); quad(V(x, y, z), q(r0, a, y), q(r0, b, y), V(x, y, z), col.map(v => v * .6)); if (lit) { lamp(q(r0 + .4, a, y + h * .3), lit, .55); lamp(q(r1 + .4, a + .1, y + h * .72), lit, .55); } } };
+  /* 鋼管を1本ずつ立体で組む。遠くでは画素より細くならないよう太さを保ち、その分だけ暗くする */
+  const TB = [], tube = (a, b, r, c, k = 0) => TB.push([a.x, a.y, a.z, b.x, b.y, b.z, r, ...c, k]);
+  const tubesDone = () => {
+    if (!TB.length) return; const n = TB.length, A = new Float32Array(n * 3), B = new Float32Array(n * 4), K = new Float32Array(n * 4), p = [], q = [], S = 7; TB.forEach((t, i) => { A.set(t.slice(0, 3), i * 3); B.set(t.slice(3, 7), i * 4); K.set(t.slice(7, 11), i * 4); }); for (let i = 0; i < S; i++) { const a = i / S * 6.28319; p.push(Math.cos(a), Math.sin(a), 0, Math.cos(a), Math.sin(a), 1); const j = i * 2, k = (i * 2 + 2) % (S * 2); q.push(j, j + 1, k, k, j + 1, k + 1); }
+    const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(q); g.setAttribute('iA', new THREE.InstancedBufferAttribute(A, 3)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(B, 4)); g.setAttribute('iK', new THREE.InstancedBufferAttribute(K, 4)); g.instanceCount = n;
+    const m = N.mat({ side: THREE.DoubleSide, vertexShader: `attribute vec3 iA;attribute vec4 iB,iK;uniform float uPx;varying vec3 vC,vW,vN;varying float vF;flat varying float vK;void main(){vec3 d=normalize(iB.xyz-iA),u=normalize(abs(d.y)>.95?cross(d,vec3(1,0,0)):cross(d,vec3(0,1,0))),w=cross(d,u);vec3 c=mix(iA,iB.xyz,position.z);float ds=distance(c,cameraPosition),mn=ds/uPx*.62,r=max(iB.w,mn);vF=min(1.,iB.w/mn*1.05);vec3 n=u*position.x+w*position.y;vN=n;vC=iK.rgb;vK=iK.w;vW=c+n*r;gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);}`,
+      fragmentShader: HASH + SKY + `varying vec3 vC,vW,vN;varying float vF;flat varying float vK;uniform float uAmb,uLit;void main(){vec3 n=normalize(vN);float y=vW.y+uAlt0;float lv=fract(y/vK),up=vK>0.?(vK>35.?.50+.42*exp(-lv*1.5)+.10*smoothstep(.86,1.,lv):.42+.80*exp(-lv*1.7)+.2*smoothstep(.8,1.,lv)):1.;float sh=.34+.66*clamp(.45-n.y*.75+.25*n.x,0.,1.);vec3 c=vC*up*sh*mix(.35,1.,clamp(uLit+.25,0.,1.))+mix(uHor,uMid,.5)*uAmb*.3;gl_FragColor=fogm(c*mix(.55,1.,vF),vW);}` });
+    add(g, m, {});
+  };
+  // 輪になった帯（展望台の窓や縁）。win を付けると窓に区切る
+  const ring = (x, z, y, h, r0, r1, col, win = 0, n = 48) => { for (let i = 0; i < n; i++) { const a = i / n * 6.28319, b = (i + 1) / n * 6.28319, q = (r, t, yy) => V(x + Math.sin(t) * r, yy, z - Math.cos(t) * r), k = win && (i * 7 % 11 < win) ? .16 : 1; quad(q(r0, a, y), q(r1, a, y + h), q(r1, b, y + h), q(r0, b, y), col.map(v => v * k * (.86 + .28 * ((i * 37) % 9) / 9) * (.72 + .28 * Math.sin(a + 2.2)))); } };
   const near = k => { const m = M[k]; return Math.hypot(m[0] - eye[0], m[1] - eye[2]); };
 
   /* つり橋・斜張橋 */
   const W1 = [1.25, 1.3, 1.35], DECK = [.16, .17, .19];
   if (city === 'tokyo') {
     if (near('tokyotower') > 60) {
-      const [x, z] = M.tokyotower, g = 21, c = [1, .43, .10];
-      lattice(x, z, g, [[0, 43], [18, 35], [40, 27], [66, 20], [96, 14.2], [124, 10.4], [146, 8.6]], 4, .7854, c, { th: 1.15, br: 1.5 });
-      drum(x, z, g + 145, 12, 15, 16, 24, [1.5, 1.25, .95], [1.7, 1.4, 1]);
-      lattice(x, z, g, [[157, 7.4], [190, 5.2], [222, 3.9], [247, 3.2]], 4, .7854, c, { th: 1.5, br: 1.5 }); drum(x, z, g + 246, 7, 6, 6.5, 14, [1.5, 1.2, .9], [1.6, 1.3, 1]);
-      lattice(x, z, g, [[253, 2.4], [300, 1.5], [333, .5]], 4, .7854, c, { th: 2, br: 1.5 });
-      beam(V(x, g + 253, z), V(x, g + 333, z), .55, [1.3, .62, .2]); line(V(x, g + 258, z), V(x, g + 330, z), 9, [1.6, .8, .32], .7);
-      for (let i = 0; i < 4; i++) { const a = .7854 + i * 1.5708, k = 1.414; for (const [y, r] of [[3, 42], [40, 27], [66, 20], [96, 14.2], [124, 10.4]]) lamp(V(x + Math.sin(a) * r * k, g + y, z - Math.cos(a) * r * k), [1.8, .85, .3], 1.3); }
+      const [x, z] = M.tokyotower, g = 21, W2 = y => { const P = [[0, 43], [18, 35.5], [40, 27], [66, 20], [96, 14.2], [124, 10.4], [150, 8.4], [190, 5.4], [222, 4.1], [250, 3.2]]; for (let i = 0; i + 1 < P.length; i++) if (y <= P[i + 1][0]) return P[i][1] + (P[i + 1][1] - P[i][1]) * (y - P[i][0]) / (P[i + 1][0] - P[i][0]); return 3.2; }, LW = y => Math.max(.9, 5.6 - y * .036), O = [1.12, .36, .058], Oh = [1.4, .52, .11], SG = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
+      const leg = (s, y) => { const w = W2(y), l = Math.min(LW(y), w * .8); return [[w, w], [w - l, w], [w - l, w - l], [w, w - l]].map(([a, b]) => V(x + a * s[0], g + y, z + b * s[1])); }, Y = [0]; for (let y = 0; y < 250;) { y += Math.max(3.6, W2(y) * .30); Y.push(Math.min(250, y)); }
+      for (let i = 0; i + 1 < Y.length; i++) { const y0 = Y[i], y1 = Y[i + 1], r = y0 < 60 ? .42 : y0 < 150 ? .30 : .2; for (const s of SG) { const a = leg(s, y0), b = leg(s, y1); for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; tube(a[k], b[k], r, O, 26); if (y0 < 150) { tube(a[k], b[j], r * .5, Oh, 26); tube(a[j], b[k], r * .5, Oh, 26); } tube(b[k], b[j], r * .55, Oh, 26); } }
+        for (let e = 0; e < 4; e++) { const s = SG[e], t = SG[(e + 1) % 4], w0 = W2(y0), w1 = W2(y1), P = (q, w, y) => V(x + q[0] * w, g + y, z + q[1] * w); if (y0 > 24) { tube(P(s, w1, y1), P(t, w1, y1), r * .7, O, 26); if (i % 2) { const yy = Y[Math.min(Y.length - 1, i + 2)], ww = W2(yy); tube(P(s, w1, y1), P(t, ww, yy), r * .75, O, 26); tube(P(t, w1, y1), P(s, ww, yy), r * .75, O, 26); } } } }
+      for (let e = 0; e < 4; e++) { const s = SG[e], t = SG[(e + 1) % 4]; let p = null; for (let k = 0; k <= 14; k++) { const u = k / 14 * 2 - 1, yy = 25 * (1 - u * u * .93) + 1, w = W2(yy), c = [(s[0] + t[0]) / 2 + (t[0] - s[0]) / 2 * u * .82, (s[1] + t[1]) / 2 + (t[1] - s[1]) / 2 * u * .82], q = V(x + c[0] * w, g + yy, z + c[1] * w); if (p) tube(p, q, .5, O, 0); p = q; } }
+      // メインデッキ（2層）とトップデッキ
+      for (const [y, h, w, c] of [[143, 1.6, 13, [.10, .07, .045]], [144.6, 3.2, 14.4, [.02, .016, .012]], [147.8, .9, 15, [.10, .075, .05]], [148.7, 3.4, 14.4, [.02, .016, .012]], [152.1, 1.4, 14.8, [.085, .065, .045]], [153.5, 3, 7.5, [.14, .06, .025]]]) box(V(x, g + y, z), w * 2, h, w * 2, .7854 * 2, c);
+      for (let e = 0; e < 4; e++) for (const y of [144.9, 149]) for (let i = 0; i < 14; i++) { const s = SG[e], t = SG[(e + 1) % 4], f = u => [(s[0] + (t[0] - s[0]) * u) * 14.5, (s[1] + (t[1] - s[1]) * u) * 14.5], a = f((i + .10) / 14), b = f((i + .90) / 14), k = .75 + .5 * ((i * 5 + e * 3) % 7) / 7, c = [.95 * k, .66 * k, .36 * k]; quad(V(x + a[0], g + y, z + a[1]), V(x + a[0], g + y + 2.6, z + a[1]), V(x + b[0], g + y + 2.6, z + b[1]), V(x + b[0], g + y, z + b[1]), c); }
+      ring(x, z, g + 246, 2, 4.6, 6.6, [.12, .08, .05]); ring(x, z, g + 248, 3, 6.6, 6.8, [.9, .64, .36], 3, 24); ring(x, z, g + 251, 2, 6.8, 4.2, [.08, .06, .04]);
+      for (let y = 253; y < 300; y += 3.2) for (let e = 0; e < 4; e++) { const s = SG[e], t = SG[(e + 1) % 4], w = 1.9 - (y - 253) * .018; tube(V(x + s[0] * w, g + y, z + s[1] * w), V(x + s[0] * w, g + y + 3.2, z + s[1] * w), .16, O); tube(V(x + s[0] * w, g + y, z + s[1] * w), V(x + t[0] * w, g + y + 3.2, z + t[1] * w), .09, Oh); }
+      tube(V(x, g + 300, z), V(x, g + 312, z), .75, [.7, .22, .05]); tube(V(x, g + 312, z), V(x, g + 333, z), .32, [.6, .5, .42]); line(V(x, g + 258, z), V(x, g + 330, z), 5, [1.7, .30, .12], .8);
+      for (let i = 0; i < 4; i++) for (const y of [2, 24, 44, 70, 98, 126]) { const w = W2(y) - 1; lamp(V(x + SG[i][0] * w, g + y, z + SG[i][1] * w), [2, 1.05, .42], 1.1); }
     }
     if (near('skytree') > 60) {
-      const [x, z] = M.skytree, g = 2, c = [.42, .66, 1];
-      lattice(x, z, g, [[0, 31], [50, 27.5], [100, 24], [160, 20], [220, 16.6], [280, 14], [338, 12.4]], 9, 0, c, { th: .95, br: .95, panel: 1.5 });
-      drum(x, z, g + 338, 8, 13, 19.5, 30, [.55, .72, 1.0], [1.1, 1.35, 1.7]); drum(x, z, g + 346, 14, 19.5, 18.4, 30, [.85, 1.0, 1.25], [1.5, 1.6, 1.8]);
-      lattice(x, z, g, [[360, 9.6], [400, 9], [440, 8.6]], 9, 0, c, { th: 1.3, br: 1, panel: 1.5 }); drum(x, z, g + 440, 12, 10.5, 14, 24, [.8, .95, 1.2], [1.5, 1.6, 1.8]);
-      lattice(x, z, g, [[452, 6], [497, 4.6]], 9, 0, [.8, .9, 1.1], { th: 2, br: 1.2 }); beam(V(x, g + 490, z), V(x, g + 634, z), 2.2, [.85, .95, 1.1]);
-      for (const y of [500, 520, 540, 560, 580, 600, 620, 633]) lamp(V(x, g + y, z), [1.6, 1.7, 1.9], 1.4);
+      // 足もとは三角形、上へ行くほど円になる鋼管の骨組み。中央の柱が水色に光る「粋」の灯り
+      const [x, z] = M.skytree, g = 2, NN = 24, cir = y => 27 - 14.2 * Math.min(1, y / 340) ** .8, R = (a, y) => { const t = Math.min(1, y / 300), s = t * t * (3 - 2 * t), b = ((a % 2.0944) + 2.0944) % 2.0944 - 1.0472, tri = Math.min(39, 19.6 / Math.cos(b)) * (1 - .30 * t); return tri * (1 - s) + cir(y) * s; }, P = (i, y) => { const a = i / NN * 6.28319 + .3, r = R(a - .3, y); return V(x + Math.sin(a) * r, g + y, z - Math.cos(a) * r); }, C1 = [.23, .31, .41], C2 = [.38, .50, .64];
+      const Y = []; for (let y = 0; y <= 340; y += 11.72) Y.push(Math.min(340, y)); for (let i = 0; i + 1 < Y.length; i++) for (let k = 0; k < NN; k++) { const r = i < 10 ? .62 : .46, o = i % 2; tube(P(k, Y[i]), P(k + 1, Y[i + 1]), r * .8, C1, 47); tube(P(k + 1, Y[i]), P(k, Y[i + 1]), r * .8, C1, 47); if (o) tube(P(k, Y[i + 1]), P(k + 1, Y[i + 1]), r * .7, C2, 47); if (k % 2 === 0) tube(P(k, Y[i]), P(k, Y[i + 1]), r * (k % 8 === 4 && i < 16 ? 2 : 1.1), C2, 47); }
+      for (let y = 0; y < 340; y += 10) tube(V(x, g + y, z), V(x, g + y + 10, z), 4.6, [.11, .48, .80], 47); for (let i = 0; i < 6; i++) { const a = i * 1.0472; tube(V(x + Math.sin(a) * 8.4, g, z - Math.cos(a) * 8.4), V(x + Math.sin(a) * 8.4, g + 338, z - Math.cos(a) * 8.4), .5, [.03, .09, .14], 47); }
+      for (let y = 6; y < 334; y += 7.8) ring(x, z, g + y, .5, 4.75, 4.75, [.012, .05, .085], 0, 14); for (let y = 364; y < 438; y += 7.8) ring(x, z, g + y, .5, 4.35, 4.35, [.012, .05, .085], 0, 14);
+      // 天望デッキ（350m）：上へ広がる胴と、3層の窓
+      const deck = (y, r0, r1, h, w) => { ring(x, z, g + y, h * .30, r0, r0 + (r1 - r0) * .55, [.055, .080, .110]); let yy = y + h * .30, rr = r0 + (r1 - r0) * .55; for (let k = 0; k < w; k++) { const dh = h * .5 / w, r2 = rr + (r1 - r0) * .45 / w; ring(x, z, g + yy, dh * .68, rr, r2, [.70, .52, .32], 5, 72); ring(x, z, g + yy + dh * .68, dh * .32, r2 + .3, r2 + .3, [.030, .045, .062], 0, 60); yy += dh; rr = r2; } ring(x, z, g + yy, h * .20, r1 + .4, r1 * .86, [.025, .036, .05]); ring(x, z, g + yy + h * .20, .2, r1 * .86, 6, [.05, .06, .08]); for (let i = 0; i < 40; i++) { const a = i / 40 * 6.28319; lamp(V(x + Math.sin(a) * (r1 + .6), g + yy, z - Math.cos(a) * (r1 + .6)), [.8, 1.15, 1.5], .4); } };
+      deck(334, 12.8, 20.5, 27, 3); { const Q = (i, y) => { const a = i / 16 * 6.28319, r = 9.6 - (y - 360) * .013; return V(x + Math.sin(a) * r, g + y, z - Math.cos(a) * r); }; for (let y = 360; y < 440; y += 8) for (let k = 0; k < 16; k++) { tube(Q(k, y), Q(k + 1, y + 8), .3, C1, 40); tube(Q(k + 1, y), Q(k, y + 8), .3, C1, 40); if (k % 2) tube(Q(k, y), Q(k, y + 8), .42, C2, 40); tube(Q(k, y + 8), Q(k + 1, y + 8), .28, C2, 40); } } tube(V(x, g + 360, z), V(x, g + 440, z), 4.2, [.11, .44, .73], 40);
+      deck(438, 9.6, 14.6, 16, 2);
+      // ゲイン塔（アンテナ）：段になった円筒
+      for (const [a, b, r, c] of [[454, 497, 3.3, [.13, .17, .225]], [497, 520, 2.9, [.085, .115, .155]], [520, 555, 2.3, [.15, .20, .265]], [555, 590, 1.9, [.085, .115, .155]], [590, 621, 1.5, [.13, .17, .225]], [621, 634, .5, [.8, .9, 1]]]) { for (let y = a; y < b; y += 6) tube(V(x, g + y, z), V(x, g + Math.min(b, y + 6), z), r, c, 0); ring(x, z, g + b - .8, .8, r + .5, r + .5, [.2, .24, .3], 0, 14); }
+      for (const y of [497, 555, 621, 633]) for (let i = 0; i < 3; i++) lamp(V(x + Math.sin(i * 2.09) * 3, g + y, z - Math.cos(i * 2.09) * 3), [1.7, 1.8, 2], 1);
       const n = 16, r = []; for (let i = 0; i < n; i++) r.push(L.length), lamp(V(x, g + 361, z), [2, 2.1, 2.3], 1); ups.push((t, pos) => { r.forEach((k, i) => { const a = t * .9 - i * .055; pos[k * 3] = x + Math.sin(a) * 19 - E.x; pos[k * 3 + 2] = z - Math.cos(a) * 19 - E.z; }); });
     }
     { // レインボーブリッジ
@@ -111,6 +133,7 @@ export function landmarks(N, city, eye, map) {
       t('king', 27, 10, 15, 7, [.95, .74, .45]); t('queen', 24, 9, 17, 9, [.95, .85, .62], [.3, .62, .5]); t('jack', 15, 7, 17, 6, [1.0, .48, .3]);
     }
   }
+  tubesDone();
   if (P.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); add(g, mat(`void main(){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));float hi=smoothstep(.38,.6,max(vC.r,max(vC.g,vC.b))),y=vW.y+uAlt0;float fl=(.26+.60*exp(-max(0.,y)/38.)+.55*exp(-max(0.,y-56.)/46.)*step(56.,y))*mix(.48,1.12,abs(n.x)*.7+abs(n.z)*.3)*(.86+.28*vn(vec2(y*.16,vW.x*.3)));gl_FragColor=fogm(vC*mix(1.,fl,hi)*(.8+.28*abs(n.x)+.08*n.y)*mix(.55,1.,clamp(uLit+.2,0.,1.))+mix(uHor,uMid,.5)*uAmb*.25,vW);}`)); }
   if (L.length) {
     const g = new THREE.BufferGeometry(), p = new Float32Array(L.flatMap(l => l.slice(0, 3))), pa = new THREE.BufferAttribute(p, 3); g.setAttribute('position', pa); g.setAttribute('aL', new THREE.Float32BufferAttribute(L.flatMap(l => l.slice(3)), 4));
