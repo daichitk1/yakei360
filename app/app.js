@@ -38,9 +38,9 @@ const total = (p, m) => { let a = 0, b = 0; for (const k in W[m]) { a += W[m][k]
 
 /* ───── 太陽 ───── */
 function sunAlt(ms) { const n = ms / 864e5 + 2440587.5 - 2451545, g = (357.529 + .98560028 * n) * D, l = (280.459 + .98564736 * n + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D, e = 23.439 * D, ra = Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l)), dc = Math.asin(Math.sin(e) * Math.sin(l)), th = ((18.697374558 + 24.06570982441908 * n) % 24 * 15 + 139.7) * D - ra, f = 35.55 * D; return [Math.asin(Math.sin(f) * Math.sin(dc) + Math.cos(f) * Math.cos(dc) * Math.cos(th)) / D, Math.atan2(-Math.cos(dc) * Math.sin(th), Math.sin(dc) * Math.cos(f) - Math.cos(dc) * Math.cos(th) * Math.sin(f))]; }
-const SUN = (() => { const n = new Date(Date.now() + 9 * 36e5), noon = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), 3), r = {}; for (let i = 0; i < 600; i++) { const x = noon + i * 6e4, [a, z] = sunAlt(x); if (r.s == null && a <= -.83) { r.s = x; r.az = z; } if (r.a == null && a <= -4) r.a = x; if (r.b == null && a <= -8) { r.b = x; break; } } return r; })();
+const SUN = (() => { const n = new Date(Date.now() + 9 * 36e5), noon = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), 3), r = { noon }; for (let i = 0; i < 600; i++) { const x = noon + i * 6e4, [a, z] = sunAlt(x); if (r.s == null && a <= -.83) { r.s = x; r.az = z; } if (r.a == null && a <= -4) r.a = x; if (r.b == null && a <= -8) { r.b = x; break; } } return r; })();
 const hm = x => { const d = new Date(x + 9 * 36e5); return d.getUTCHours() + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
-const TIMES = [hm(SUN.s), hm((SUN.a + SUN.b) / 2), hm(SUN.b + 6e6), '23:30'];
+const WHEN = [SUN.s, (SUN.a + SUN.b) / 2, SUN.b + 6e6, SUN.noon + 11.5 * 36e5], TIMES = WHEN.map(hm);
 
 /* ───── 状態 ───── */
 const S = { city: 'yokohama', mode: 'date', chips: new Set(), spot: null, labels: true, time: 1 };
@@ -127,11 +127,11 @@ async function go(k, push = true) {
   if (busy || !INFO[k]) return; const o = LIST.find(q => q.k === k); if (!o) return; busy = true;
   const from = S.spot, L0 = $('load'); $('l-t').textContent = pick(o.i.n); $('l-p').textContent = pick(o.i[S.mode]); bar(0);
   try {
-    const job = bin(k, (n, tt) => bar(n / (o.s.b || tt || 1.2e6) * .9)); job.catch(() => 0);
+    const job = bin(k, (n, tt) => bar(n / (o.s.b || tt || 1.2e6) * .2)); job.catch(() => 0);
     if (!from && !calm) { const m = M, a = [m.tx, m.tz, m.dist], pd = { ...m.pad }; $('map').style.opacity = 0; await tween(650, e => { m.tx = a[0] + (o.x - a[0]) * e; m.tz = a[1] + (o.z - a[1]) * e; m.dist = a[2] * Math.pow(Math.max(420 / a[2], .06), e); m.pad = { l: pd.l * (1 - e), r: pd.r * (1 - e), t: pd.t * (1 - e), b: pd.b * (1 - e) }; draw(performance.now() / 1e3); }); M._back = [...a, pd]; }
-    L0.classList.remove('out'); await sleep(from ? 260 : 60); await N.load(await job, S.city); bar(1);
-    S.spot = k; N.u.uSunAz.value = SUN.az; Object.assign(view, { yaw: hero(o), pitch: pitch0(o), fov: baseFov() * (o.i.wide || 1), vy: 0, vp: 0, to: null }); if (!from) { view.tt = N.t = S.time; } else N.setTime(view.tt);
-    $('map').hidden = true; $('view').hidden = false; document.title = `${pick(o.i.n)} | ${t('title')}`; sheet(true); if (push) setHash(k); N.setTime(view.tt); N.yaw = view.yaw; N.pitch = view.pitch; N.fov = view.fov; need = 3; draw(performance.now() / 1e3); await sleep(30); L0.classList.add('out'); hint(); if (kb) cv.focus({ preventScroll: true });
+    L0.classList.remove('out'); await sleep(from ? 260 : 60); let near = 0; M.near(S.city, (n, tt) => { near = n / (tt || 9e6); bar(.2 + .6 * near); }); const dat = await job; await M.data[S.city].low; await M.data[S.city].ph; bar(.9); await sleep(20); await M.enter(o, dat, hero(o) / D); await M.warm(); bar(1);
+    S.spot = k; N.u.uSunAz.value = SUN.az; Object.assign(view, { yaw: hero(o), pitch: pitch0(o), fov: baseFov() * (o.i.wide || 1), vy: 0, vp: 0, to: null }); view.tt = S.time;
+    $('map').hidden = true; $('view').hidden = false; document.title = `${pick(o.i.n)} | ${t('title')}`; sheet(true); if (push) setHash(k); N.setTime(view.tt); need = 3; draw(performance.now() / 1e3); await sleep(30); L0.classList.add('out'); hint(); if (kb) cv.focus({ preventScroll: true });
     const i = shown().findIndex(q => q.k === k), nx = shown()[(i + 1) % shown().length]; if (nx && nx.k !== k && !navigator.connection?.saveData) setTimeout(() => S.spot === k && bin(nx.k).catch(() => 0), 2500);
   } catch (e) { fail(e, () => { $('map').style.opacity = ''; go(k, push); }); $('map').style.opacity = ''; } finally { busy = false; }
 }
@@ -145,7 +145,7 @@ function hero(o) {
 const pitch0 = o => (o.i.pit ?? (o.y > 80 ? (vh() > vw() ? -6 : -8) : (vh() > vw() ? 7 : 6))) * D;
 function leave(push = true) {
   if (!S.spot || busy) return; S.spot = null; $('view').hidden = true; $('map').hidden = false; $('map').style.opacity = ''; document.title = t('title'); if (push) setHash('');
-  if (M._back) { [M.tx, M.tz, M.dist, M.pad] = M._back; M._back = null; } else M.home(vw(), vh(), pad()); paint(); N.clear(); N.setTime(2); need = 3;
+  if (M._back) { [M.tx, M.tz, M.dist, M.pad] = M._back; M._back = null; } else M.home(vw(), vh(), pad()); M.exit(); paint(); N.setTime(2); need = 3;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms)), tween = (ms, f) => new Promise(r => { const a = performance.now(), g = () => { const x = Math.min(1, (performance.now() - a) / ms); f(x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2); x < 1 ? requestAnimationFrame(g) : r(); }; g(); });
 let hinted = 0; function hint() { const e = $('hint'); if (hinted) { e.hidden = true; return; } hinted = 1; const a = T[coarse ? 'hint' : 'hintW'][L]; e.innerHTML = a.join('<br>'); e.hidden = false; e.style.opacity = 1; const off = () => { e.style.opacity = 0; setTimeout(() => e.hidden = true, 500); }; setTimeout(off, 4200); cv.addEventListener('pointerdown', off, { once: true }); }
@@ -176,11 +176,11 @@ const measure = () => { if (wideQ.matches) { document.documentElement.style.setP
 function marks() {
   if (!S.labels) return; const boxes = [], w = N.w, h = N.h, R = wideQ.matches ? w - panel() - 24 : w, top = $('top').getBoundingClientRect().bottom, sd = $('side').getBoundingClientRect(); boxes.push([0, 0, w, top], [sd.left, sd.top, sd.right, sd.bottom]);
   for (const q of mks) {
-    const p = N.project(q.m.az * D, q.m.el * D); let ok = false;
+    const p = M.project(q.m.az * D, q.m.el * D, q.m.d); let ok = false;
     if (p && p[0] > 8 && p[0] < R - 8 && p[1] < h - 60) for (const l of [16, 48, 80, 112]) { const x = clamp(p[0], q.w / 2 + 4, R - q.w / 2 - 4), b = [x - q.w / 2, p[1] - l - q.h - 4, x + q.w / 2, p[1] - 4]; if (Math.abs(x - p[0]) > q.w / 2) break; if (!boxes.some(c => b[0] < c[2] + 6 && b[2] > c[0] - 6 && b[1] < c[3] + 3 && b[3] - (l - 8) > c[1] - 3)) { boxes.push([b[0], b[1], b[2], b[1] + q.h]); q.e.style.setProperty('--l', l + 'px'); q.e.style.transform = `translate(${x}px,${p[1] - 4}px) translate(-50%,-100%)`; ok = true; break; } }
     q.e.style.visibility = ok ? '' : 'hidden';
   }
-  const hf = Math.atan(Math.tan(N.cam.fov * D / 2) * N.cam.aspect), C = $('comp'), cw = C.clientWidth; [...C.children].forEach((e, j) => { let d = (j * Math.PI / 4 - view.yaw) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; const on = Math.abs(d) < hf * 1.05; e.hidden = !on; if (on) e.style.left = (w / 2 - (N.shift || 0) + Math.tan(d) / Math.tan(hf) * w / 2) / cw * 100 + '%'; });
+  const hf = Math.atan(Math.tan(M.cam.fov * D / 2) * M.cam.aspect), C = $('comp'), cw = C.clientWidth; [...C.children].forEach((e, j) => { let d = (j * Math.PI / 4 - view.yaw) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; const on = Math.abs(d) < hf * 1.05; e.hidden = !on; if (on) e.style.left = (w / 2 - (M.spot?.shift || 0) + Math.tan(d) / Math.tan(hf) * w / 2) / cw * 100 + '%'; });
 }
 
 /* ───── 空から見る ───── */
@@ -216,16 +216,16 @@ function flyStep(dt) {
   M.fov += ((F.fov || 58) - M.fov) * (1 - Math.exp(-dt * 8)); if (F.go || Math.abs(F.vy) + Math.abs(F.vp) > .002 || keys.size || Math.abs(gy - f.y) > .5 || F.sp > .2) need = Math.max(need, 2);
 }
 function flyMarks() {
-  $('f-sub').textContent = `${t('altN')} ${(Math.round(M.fly.y / 10) * 10).toLocaleString()} m`; if (!F.lab) return; const B = [], w = vw(), h = vh(), c = M.cam.position;
-  for (const q of fm.map(q => [Math.hypot(q.p[0] - c.x, q.p[1] - c.z), q]).sort((a, b) => a[0] - b[0])) { const [d, m] = q, [x, y, z] = M.screen(m.p[0], HT[m.k] || 60, m.p[1]), b = [x - m.w / 2, y - 40, x + m.w / 2, y - 8], ok = z < 1 && d < 9000 && d > 60 && x > m.w / 2 && x < w - m.w / 2 && y > 100 && y < h - 170 && !(x > w - 110 && y < 330) && !B.some(e => b[0] < e[2] + 8 && b[2] > e[0] - 8 && b[1] < e[3] + 4 && b[3] > e[1] - 4); if (ok) { B.push(b); m.e.style.transform = `translate(${x}px,${y - 4}px) translate(-50%,-100%)`; m.e.style.opacity = clamp((9000 - d) / 2500, 0, 1); } m.e.style.visibility = ok ? '' : 'hidden'; }
+  $('f-sub').textContent = `${t('altN')} ${(Math.round(M.fly.y / 10) * 10).toLocaleString()} m`; if (!F.lab) return; const sd = $('f-side').getBoundingClientRect(), B = [[sd.left, sd.top, sd.right, sd.bottom]], w = vw(), h = vh(), c = M.cam.position;
+  for (const q of fm.map(q => [Math.hypot(q.p[0] - c.x, q.p[1] - c.z), q]).sort((a, b) => a[0] - b[0])) { const [d, m] = q, [x, y, z] = M.screen(m.p[0], HT[m.k] || 60, m.p[1]), b = [x - m.w / 2, y - 40, x + m.w / 2, y - 8], ok = z < 1 && d < 9000 && d > 60 && x > m.w / 2 && x < w - m.w / 2 && y > 100 && y < h - 170 && !B.some(e => b[0] < e[2] + 8 && b[2] > e[0] - 8 && b[1] < e[3] + 4 && b[3] > e[1] - 4); if (ok) { B.push(b); m.e.style.transform = `translate(${x}px,${y - 4}px) translate(-50%,-100%)`; m.e.style.opacity = clamp((9000 - d) / 2500, 0, 1); } m.e.style.visibility = ok ? '' : 'hidden'; }
 }
 const Q = { m: +(mem.get('q') || 0) }; function quality() { const hi = Q.m === 1, lo = Q.m === 2; N.u.uHQ.value = hi ? 1 : lo ? 0 : coarse ? 0 : 1; M.q = hi ? 1.35 : lo ? .5 : coarse ? .62 : 1; dprMax = Math.min(devicePixelRatio || 1, hi ? 2 : lo ? 1 : coarse ? 1.6 : 1.75); if (M.lite && !Q.m) dprMax = Math.min(dprMax, 1); dpr = hi ? dprMax : lo ? Math.min(.8, dprMax) : dprMax; resize(true); }
 
 /* ───── 描画 ───── */
-let last = 0, slow = 0, fast = 0, cost = 16, t0 = performance.now();
+let last = 0, slow = 0, fast = 0, cost = 16, t0 = performance.now(), swap = false, grew = false;
 function draw(now) {
-  if (!S.spot && !M.scene) return;
-  const map = !S.spot; if (map) { N.render(now, M); F.on ? flyMarks() : pins(); } else { N.yaw = view.yaw; N.pitch = view.pitch; N.fov = view.fov; N.shift = wideQ.matches ? (panel() + 16) / 2 : 0; N.render(now); marks(); }
+  if (!M.scene) return;
+  const s = S.spot && M.spot; if (s) { s.yaw = view.yaw; s.pitch = view.pitch; s.fov = view.fov; s.shift = wideQ.matches ? (panel() + 16) / 2 : 0; } N.render(now, M); s ? marks() : F.on ? flyMarks() : pins();
 }
 function resize(keep) { N.size(vw(), vh(), dpr); if (!keep) { placeCards(); if (F.on) flyUI(); measure(); if (M.pts) { M.tilt = tilt(); if (F.on) M._home = null || M._home; else if (!S.spot) M.home(vw(), vh(), pad()); else M._back = null; } if (S.spot) view.fov = clamp(view.fov, 20, 95); } need = 3; }
 function loop(ts) {
@@ -240,8 +240,9 @@ function loop(ts) {
   } else if (Math.abs(M.vx || 0) + Math.abs(M.vz || 0) > 1 && !ptr.size) { M.tx += M.vx * dt; M.tz += M.vz * dt; M.clamp(); const k = Math.exp(-dt * 4.5); M.vx *= k; M.vz *= k; need = 2; }
   const active = need > 0, gap = active ? 0 : calm || (!S.spot && !F.on) ? 1e9 : clamp(cost * 2.2, 45, 1200); // 止まっている間は水面と車の灯りだけをゆっくり
   if (ts - last < gap - 4) return; const iv = ts - last; last = ts; if (need > 0) need--;
+  if (swap) { swap = false; resize(true); } // 描いた直後に大きさを変えると、その1こまが真っ暗になる。必ず描く直前に変える
   draw((ts - t0) / 1000 + 100); if (iv < 2000 && (active || iv > gap * 1.6)) cost += ((active ? iv : iv - gap) - cost) * .15;
-  if (active && iv < 400) { if (iv > 30) { slow++; fast = 0; } else if (iv < 19) { fast++; slow = Math.max(0, slow - 1); } if (Q.m === 0 && slow > 12 && dpr > .7) { dpr = Math.max(.7, dpr * .8); M.q = Math.max(.45, M.q * .88); slow = 0; resize(true); } else if (Q.m === 0 && fast > 240 && dpr < dprMax) { dpr = Math.min(dprMax, dpr * 1.15); fast = 0; resize(true); } }
+  if (active && iv < 400) { if (iv > 30) { slow++; fast = 0; } else if (iv < 19) { fast++; slow = Math.max(0, slow - 1); } if (Q.m === 0 && slow > 12 && dpr > .7) { if (grew) dprMax = dpr / 1.15; dpr = Math.max(.7, grew ? dprMax : dpr * .8); M.q = Math.max(.45, M.q * .88); slow = 0; swap = true; grew = false; need = 3; } else if (Q.m === 0 && fast > 240 && dpr < dprMax) { dpr = Math.min(dprMax, dpr * 1.15); fast = 0; swap = grew = true; need = 3; } }
 }
 
 /* ───── 操作 ───── */
@@ -252,7 +253,7 @@ cv.addEventListener('pointermove', e => {
   const p = ptr.get(e.pointerId); if (!p || busy) return; const q = [e.clientX, e.clientY], dt = Math.max(.008, (e.timeStamp - lastT) / 1000);
   if (ptr.size === 1) {
     if (F.on) { const k = M.cam.fov * D / N.h, dx = (p[0] - q[0]) * k, dy = (q[1] - p[1]) * k; F.oy += dx; F.op += dy; F.vy = F.vy * .6 + dx / dt * .4; F.vp = F.vp * .6 + dy / dt * .4; lastT = e.timeStamp; F.mv = (F.mv || 0) + Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]); }
-    else if (S.spot) { const k = N.cam.fov * D / N.h, dx = (p[0] - q[0]) * k, dy = (q[1] - p[1]) * k; view.yaw += dx; view.pitch = clamp(view.pitch + dy, -1.2, 1.2); view.vy = view.vy * .6 + dx / dt * .4; view.vp = view.vp * .6 + dy / dt * .4; lastT = e.timeStamp; }
+    else if (S.spot) { const k = M.cam.fov * D / N.h, dx = (p[0] - q[0]) * k, dy = (q[1] - p[1]) * k; view.yaw += dx; view.pitch = clamp(view.pitch + dy, -1.2, 1.2); view.vy = view.vy * .6 + dx / dt * .4; view.vp = view.vp * .6 + dy / dt * .4; lastT = e.timeStamp; }
     else { const a = [M.tx, M.tz]; M.drag(p[0], p[1], q[0], q[1]); M.vx = (M.vx || 0) * .6 + (M.tx - a[0]) / dt * .4; M.vz = (M.vz || 0) * .6 + (M.tz - a[1]) / dt * .4; lastT = e.timeStamp; }
   }
   ptr.set(e.pointerId, q);
@@ -276,23 +277,23 @@ $('lang').onclick = () => { L = 1 - L; mem.set('lang', L); $('comp').innerHTML =
 $('grab').onclick = () => { if (!wideQ.matches) open_(!$('info').classList.contains('open')); };
 { let y0 = null; const g = $('grab'); g.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true }); g.addEventListener('touchend', e => { const d = e.changedTouches[0].clientY - y0; if (Math.abs(d) > 24 && !wideQ.matches) { e.preventDefault(); open_(d < 0); } }); }
 const compass = () => { $('comp').innerHTML = (L ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] : ['北', '北東', '東', '南東', '南', '南西', '西', '北西']).map(c => `<span>${c}</span>`).join(''); };
-$('about-b').onclick = () => { const d = $('about'); d.innerHTML = ABOUT[L]; d.showModal(); d.scrollTop = 0; const h = d.querySelector('h2'); h.tabIndex = -1; h.style.outline = 'none'; h.focus(); d.querySelector('button').onclick = () => d.close(); }; $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
+$('about-b').onclick = () => { const d = $('about'); d.innerHTML = ABOUT[L]; d.showModal(); d.scrollTop = 0; const h = d.querySelector('h2'); h.tabIndex = -1; h.style.outline = 'none'; h.focus(); d.querySelector('button').onclick = () => d.close(); const e = d.querySelector('details'), w = e.lastChild; e.ontoggle = async () => { if (!w.textContent) w.textContent = await fetch('licenses.txt').then(r => r.ok ? r.text() : 'licenses.txt').catch(() => 'licenses.txt'); }; }; $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
 const fromHash = async () => { const k = location.hash.slice(1), sk = /^sky-(yokohama|tokyo)$/.exec(k); if (sk) { if (F.on && sk[1] === S.city) return; if (S.spot) leave(false); if (F.on) land(false); if (sk[1] !== S.city) await setCity(sk[1]); fly(false); return; } if (F.on) land(false); if (!INFO[k]) { if (S.spot) leave(false); return; } if (k === S.spot) return; const c = Object.keys(T.city).find(c => CITY[c].includes(k)); if (c !== S.city) { if (S.spot) leave(false); await setCity(c); } go(k, false); };
 addEventListener('hashchange', fromHash); addEventListener('popstate', fromHash);
 const KEYS = Object.keys(INFO), CITY = { yokohama: KEYS.slice(0, 21), tokyo: KEYS.slice(21) };
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => resize(), 80); });
 const ABOUT = [`<h2>このサイトについて</h2><p>横浜と東京の夜景スポット42か所を、目的に合わせて点数で並べ、その場所に立ったときの眺めを3Dで再現しています。</p>
 <h3>点数の出し方</h3><p>国土交通省の3D都市モデル「PLATEAU」の建物を使い、それぞれの場所から360度の見え方を計算しました。名所が建物に隠れないか、空がどれだけ開けているか、明かりがどれだけ視界に入るか、水面にどれだけ映るかを数にしています。過ごしやすさと周辺の店は、制作側の見立てです。</p>
-<h3>実際と違うところ</h3><p>建物の位置と高さは実データです。建物の用途は東京がPLATEAUの記録、横浜は用途地域と規模からの推定です。窓明かり、街路灯の位置、看板、車、電車、空、水面は推定と演出で、写真ではありません。市街の外側の灯りは、駅の分布から作った推定です。東京タワーや観覧車など一部の名所は形を作り直しました。木、看板、新しい建物、工事中の場所は、実際と異なることがあります。</p>
-<h3>データの出典</h3><p>3D都市モデル（Project PLATEAU、国土交通省、CC BY 4.0）横浜市2020・2024年度、東京都23区2020・2023・2024年度を加工。取得には <a href="https://github.com/yukkygtr-blip/plateau-city-glb" target="_blank" rel="noopener">plateau-city-glb</a> と <a href="https://github.com/pixelx-jp/plateau-bridge" target="_blank" rel="noopener">plateau-bridge</a> を利用。横浜の道路の一部は © OpenStreetMap contributors（ODbL）。駅の位置は <a href="https://github.com/Seo-4d696b75/station_database" target="_blank" rel="noopener">station_database</a>（CC BY-SA 4.0）。遠い海岸線は Natural Earth。高速道路の線形と水ぎわは国土地理院「地理院地図」を加工。地面と屋上の色、木の位置は国土地理院<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>「全国最新写真（シームレス）」を夜向けに加工。描画は three.js。</p><p style="margin-top:10px">このサイトは個人の制作で、国土交通省や各施設とは関係ありません。</p><button>閉じる</button>`,
+<h3>実際と違うところ</h3><p>建物の位置と高さは実データです。建物の用途は東京がPLATEAUの記録、横浜は用途地域と規模からの推定です。窓明かり、街路灯の位置、道路の白線・横断歩道・信号、看板、車、電車、人、雲、水面は推定と演出で、写真ではありません。星・月・惑星は、開いた日の実際の位置と月の満ち欠けを計算して置いています。スポットの床、柵、木、街灯は、その場所のつくりに合わせた作り物です。市街の外側の灯りは、駅の分布から作った推定です。東京タワー、観覧車、赤レンガ倉庫、東京駅など一部の名所は形を作り直しました。木、看板、新しい建物、工事中の場所は、実際と異なることがあります。</p>
+<h3>データの出典</h3><p>3D都市モデル（Project PLATEAU、国土交通省、CC BY 4.0）横浜市2020・2024年度、東京都23区2020・2023・2024年度を加工。取得には <a href="https://github.com/yukkygtr-blip/plateau-city-glb" target="_blank" rel="noopener">plateau-city-glb</a> と <a href="https://github.com/pixelx-jp/plateau-bridge" target="_blank" rel="noopener">plateau-bridge</a> を利用。横浜の道路の一部は © OpenStreetMap contributors（ODbL）。駅の位置は <a href="https://github.com/Seo-4d696b75/station_database" target="_blank" rel="noopener">station_database</a>（CC BY-SA 4.0）。遠い海岸線は Natural Earth。高速道路の線形と水ぎわは国土地理院「地理院地図」を加工。地面と屋上の色、木の位置は国土地理院<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>「全国最新写真（シームレス）」を夜向けに加工。星の表は <a href="https://github.com/ofrohn/d3-celestial" target="_blank" rel="noopener">d3-celestial</a>（© 2015 Olaf Frohn、元は XHIP 星表）を加工。描画は three.js。</p><details><summary>使用条件の全文</summary><pre></pre></details><p style="margin-top:10px">このサイトは個人の制作で、国土交通省や各施設とは関係ありません。</p><button>閉じる</button>`,
 `<h2>About</h2><p>42 night-view spots in Yokohama and Tokyo, ranked by what you are there for, each with a 3D re-creation of the view from that exact place.</p>
 <h3>How places are scored</h3><p>Using building data from PLATEAU, Japan’s national 3D city model, we computed the full 360° view from every spot: whether landmarks are blocked, how open the sky is, how many lights are in view and how much reflects in water. Comfort and nearby shops are our own estimates.</p>
-<h3>What differs from reality</h3><p>Building positions and heights are real data. Building uses come from PLATEAU in Tokyo and are inferred from zoning and size in Yokohama. Window lights, street-light positions, signs, traffic, trains, sky and water are estimated or simulated, not photographs. Lights beyond the city are estimated from station locations. Some landmarks, such as Tokyo Tower and the Ferris wheel, were remodelled by hand. Trees, signs, new buildings and construction sites may differ.</p>
-<h3>Data</h3><p>3D city model: Project PLATEAU, MLIT Japan, CC BY 4.0 (Yokohama FY2020 and FY2024, Tokyo FY2020, FY2023 and FY2024), modified. Obtained via <a href="https://github.com/yukkygtr-blip/plateau-city-glb" target="_blank" rel="noopener">plateau-city-glb</a> and <a href="https://github.com/pixelx-jp/plateau-bridge" target="_blank" rel="noopener">plateau-bridge</a>. Expressway routes and shorelines adapted from GSI Maps. Ground and roof colours and tree positions adapted from <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">GSI Tiles</a> seamless aerial photos (Geospatial Information Authority of Japan). Distant coastline: Natural Earth. Some Yokohama roads © OpenStreetMap contributors (ODbL). Station positions: <a href="https://github.com/Seo-4d696b75/station_database" target="_blank" rel="noopener">station_database</a> (CC BY-SA 4.0). Rendered with three.js.</p><p style="margin-top:10px">An independent project, not affiliated with MLIT or any venue.</p><button>Close</button>`];
+<h3>What differs from reality</h3><p>Building positions and heights are real data. Building uses come from PLATEAU in Tokyo and are inferred from zoning and size in Yokohama. Window lights, street-light positions, lane markings, crossings, traffic signals, signs, traffic, trains, people, clouds and water are estimated or simulated, not photographs. Stars, planets and the Moon with its phase are computed for the day you open the page. Paving, railings, trees and lamps at each spot are modelled to suit the place, not surveyed. Lights beyond the city are estimated from station locations. Some landmarks, such as Tokyo Tower, the Ferris wheel, the Red Brick Warehouse and Tokyo Station, were remodelled by hand. Trees, signs, new buildings and construction sites may differ.</p>
+<h3>Data</h3><p>3D city model: Project PLATEAU, MLIT Japan, CC BY 4.0 (Yokohama FY2020 and FY2024, Tokyo FY2020, FY2023 and FY2024), modified. Obtained via <a href="https://github.com/yukkygtr-blip/plateau-city-glb" target="_blank" rel="noopener">plateau-city-glb</a> and <a href="https://github.com/pixelx-jp/plateau-bridge" target="_blank" rel="noopener">plateau-bridge</a>. Expressway routes and shorelines adapted from GSI Maps. Ground and roof colours and tree positions adapted from <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">GSI Tiles</a> seamless aerial photos (Geospatial Information Authority of Japan). Distant coastline: Natural Earth. Some Yokohama roads © OpenStreetMap contributors (ODbL). Station positions: <a href="https://github.com/Seo-4d696b75/station_database" target="_blank" rel="noopener">station_database</a> (CC BY-SA 4.0). Star table adapted from <a href="https://github.com/ofrohn/d3-celestial" target="_blank" rel="noopener">d3-celestial</a> (© 2015 Olaf Frohn; XHIP catalogue). Rendered with three.js. </p><details><summary>Full licences</summary><pre></pre></details><p style="margin-top:10px">An independent project, not affiliated with MLIT or any venue.</p><button>Close</button>`];
 
 /* ───── はじめる ───── */
 (async () => {
-  try { N = new Night(cv, coarse); } catch (e) { console.error(e); $('l-t').textContent = L ? '3D is not available here' : '3Dを表示できません'; $('l-p').textContent = L ? 'Please open this page in an up-to-date browser with WebGL 2.' : 'WebGL 2 に対応した新しいブラウザで開いてください。'; return; }
+  try { N = new Night(cv, coarse); N.clock = TIMES; N.when = WHEN; } catch (e) { console.error(e); $('l-t').textContent = L ? '3D is not available here' : '3Dを表示できません'; $('l-p').textContent = L ? 'Please open this page in an up-to-date browser with WebGL 2.' : 'WebGL 2 に対応した新しいブラウザで開いてください。'; return; }
   M = new Sky(N, coarse); M.lite = mem.get('open') === '1'; M.onMore = () => { need = 3; }; N.setTime(2); N.size(vw(), vh(), dpr); $('l-t').textContent = t('title'); $('l-p').textContent = t('load0'); compass(); document.title = t('title');
   cv.addEventListener('webglcontextlost', e => { e.preventDefault(); clearTimeout(gT); mem.set('open', '1'); fail(new Error('context lost'), () => location.reload()); });
   const hk = location.hash.slice(1), mc = mem.get('city'), mm = mem.get('mode'); if (W[mm]) S.mode = mm; const sk = /^sky-(yokohama|tokyo)$/.exec(hk); const c = sk ? sk[1] : INFO[hk] ? (CITY.tokyo.includes(hk) ? 'tokyo' : 'yokohama') : CITY[mc] ? mc : 'yokohama';

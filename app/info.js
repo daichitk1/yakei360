@@ -207,6 +207,7 @@ export const INFO = {
     warn: ['', ''], comfort: 68, near: 66, url: 'https://www.gotokyo.org/jp/'
   },
   tocho: {
+    look: [80, 70],
     n: ['東京都庁 展望室', 'Tokyo Metropolitan Government Building'], s: ['都庁展望室', 'Tocho'], a: ['新宿', 'Shinjuku'],
     date: ['無料で高さ約200m。食事の前に気軽に寄れる。', 'About 200 m up for free. Easy to drop in before dinner.'],
     photo: ['新宿の高層ビルが目の高さに。奥にスカイツリー。', 'Shinjuku’s towers at eye level, Skytree beyond.'],
@@ -319,7 +320,7 @@ export const INFO = {
     warn: ['海風が強い日は冷える。', 'Cold when the sea wind is up.'], comfort: 80, near: 80, url: 'https://www.gotokyo.org/jp/story/walks-and-tours/waterfront/exploring-seaside-charms/index.html'
   },
   marunouchi: {
-    look: 97, n: ['東京駅 丸の内駅前広場', 'Tokyo Station Marunouchi Plaza'], s: ['丸の内駅前広場', 'Marunouchi Plaza'], a: ['丸の内', 'Marunouchi'],
+    look: 107, n: ['東京駅 丸の内駅前広場', 'Tokyo Station Marunouchi Plaza'], s: ['丸の内駅前広場', 'Marunouchi Plaza'], a: ['丸の内', 'Marunouchi'],
     date: ['照らされた赤レンガ駅舎の前で待ち合わせ。', 'Meet in front of the floodlit red-brick station.'],
     photo: ['駅舎の中心線に立って左右対称に。空に青みが残るころがいい。', 'Stand on the centre line for symmetry, while the sky still has some blue.'],
     tour: ['改札を出てすぐ。帰りの電車の前に。', 'Right outside the gates, handy before your train home.'],

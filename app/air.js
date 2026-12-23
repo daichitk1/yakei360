@@ -6,17 +6,32 @@ float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*vn(p);p=mat2(1.6,1.2
 // 空：天頂の紺から、地平線の街明かりへ
 export const SKY = `
 uniform vec3 uTop,uMid,uHor,uGlow;uniform float uStar,uTime,uSunAz;
-vec3 sky(vec3 d){float e=max(d.y,0.);vec3 c=mix(uHor,uMid,smoothstep(0.,.20,e));c=mix(c,uTop,smoothstep(.10,.70,e));
- float a=dot(normalize(d.xz+1e-5),vec2(sin(uSunAz),-cos(uSunAz)));c+=uGlow*exp(-e*7.)*pow(max(0.,a*.5+.5),4.)*.85;c+=uGlow*exp(-e*16.)*.22;return c;}`;
+vec3 sky(vec3 d){float e=max(d.y,0.),a=dot(normalize(d.xz+1e-5),vec2(sin(uSunAz),-cos(uSunAz)));
+ // 日没ごろ、太陽と反対側の低い空は淡い桃色で、地平線ぎわは地球の影の青灰色になる
+ float aw=clamp((uHor.r-uHor.b)*1.8,0.,1.)*smoothstep(.75,-.65,a);vec3 ho=mix(uHor,mix(uMid*vec3(.92,.86,.95),mix(uMid,uHor,.34),smoothstep(.0,.075,e)),aw*.9);vec3 c=mix(ho,uMid,smoothstep(.03*aw,.20+.10*aw,e));c=mix(c,uTop,smoothstep(.10,.70,e));
+ // 夕焼けの名残。青い時間は、低いところだけがだいだい色に残り、青へ素直に移る（足すだけだと紫になる）
+ float bl=clamp((uHor.b-uHor.r)*8.,0.,1.)*clamp(uGlow.r*2.5,0.,1.),gw=pow(max(0.,a*.5+.5),4.);c*=1.-bl*gw*vec3(.10,.30,.62)*exp(-e*5.5);c+=uGlow*mix(vec3(1.),vec3(1.05,1.08,.62),bl)*exp(-e*mix(7.,10.,bl))*gw*.85;c+=uGlow*exp(-e*16.)*.22*(1.-.5*bl);return c;}
+// 空全体から面に届く光。日没のころ、上を向く面は頭上の青い空に照らされ、日の沈んだ側を向く壁だけが赤みを帯びる
+float duskK(){return clamp((uHor.r-uHor.b)*1.8,0.,1.);}
+vec3 domeL(vec3 n){vec3 up=uTop*.46+uMid*.76+uHor*.135,sd=mix(uMid*.86+uTop*.3+uHor*.10,uHor*.38+uMid*.54,smoothstep(-.4,1.,dot(n.xz,vec2(sin(uSunAz),-cos(uSunAz)))));return mix(mix(uHor,uMid,.6),mix(sd,up,clamp(n.y,0.,1.)),duskK());}`;
 // 空気：高さで薄くなる霞。青い光ほど先に失われ、遠くの灯は暖かく沈む
 export const AIR = `
 uniform float uHaze;
 vec3 airT(vec3 w){vec3 r=w-cameraPosition;float d=length(r),H=820.,a=clamp((cameraPosition.y+uAlt0)/H,0.,30.),b=clamp((w.y+uAlt0)/H,0.,30.),q=b-a;float m=abs(q)<.01?exp(-a):(exp(-a)-exp(-b))/q;return exp(-uHaze*d*(m+.035)*vec3(.82,1.,1.32));}
 vec3 airC(vec3 w){vec3 d=normalize(w-cameraPosition);return sky(normalize(vec3(d.x,max(d.y,0.)*.5+.02,d.z)))*(.62+.38*smoothstep(-.5,.02,d.y));}
 vec3 air(vec3 c,vec3 w){vec3 t=airT(w);return c*t+airC(w)*(1.-t)*.86;}`;
-export const AIRU = `uniform float uAlt0;` + AIR;
+// 遠くの灯りと壁の明るさの比。夜景は、灯りが壁よりずっと明るい。uTw=窓・壁・点の灯り・名所の倍率（時間帯で変わる）。近くは室内や壁の質感が見えるよう1のまま
+export const AIRU = `uniform float uAlt0;uniform vec4 uTw;float farK(float d){return smoothstep(120.,900.,d);}` + AIR;
 // 地球の丸み
 export const BEND = `vec3 bend(vec3 p){vec2 r=p.xz-cameraPosition.xz;p.y-=dot(r,r)/1.47e7;return p;}`;
+
+/* ガラスに映る向かいの街並み。建物の輪郭より上は空、下は向かいの壁と、その窓明かり。平らな壁に地平線がまっすぐ映らないようにする
+   r:反射の向き N:面の向き p:面の位置 v:足もとからの高さ H:この建物の高さ(高い建物のまわりには高い建物が多い) lo:街灯だけに照らされた壁 sk:空に照らされた壁 wn:窓明かりの強さ */
+export const ACROSS = `float gFp=0.; /* 1画素の中で反射の向きが変わる量。曲がった面のちらつきを抑える */
+vec3 across(vec3 r,vec3 N,vec2 p,float v,float H,vec3 lo,vec3 sk,float wn){float hl=max(length(r.xz),.05),e=r.y/hl,s=-.012,q=.4,E=330.;vec2 h=r.xz/hl;
+  for(int k=0;k<3;k++){float D=k==0?46.:k==1?130.:340.,S=k==0?29.:k==1?43.:71.;vec2 i=floor((p+h*D)/S);float a=h1(i+float(k)*19.7),b=(H*mix(.22,1.12,a*a)+5.-v)/D;if(b>s){s=b;q=h1(i.yx+a*7.);E=D;}}
+  float av=smoothstep(.05,.24,gFp),ke=.007+gFp*.5+.09*av;s=mix(s,.15,av);q=mix(q,.5,av);float k=smoothstep(-ke,ke,e-s);vec3 w=lo*(.45+1.1*q)+sk*(.09+.17*q);if(wn>0.&&k<1.){vec2 c=floor(vec2((gFp>0.?atan(h.x,h.y)*E:dot(p+h*E,normalize(vec2(N.z,-N.x)+1e-4)))/3.1,(v+e*E)/3.7));float l=h1(c+q*31.);w+=mix(vec3(1.,.72,.42),vec3(.86,.95,1.),step(.55,q))*mix(step(1.-.42*q,l)*(.5+l),.50*q,smoothstep(.25,.9,gFp*E/3.1))*wn;}
+  return mix(w,sky(vec3(r.x,max(r.y,0.),r.z)),k);}`;
 
 /* 壁の窓明かり。建物→階→区画→窓 の順に、点き方をそろえて決める
    p:壁の横位置と高さ(m) W:壁の幅(0なら不明) H:高さ ty:用途 sd:建物の番号 bu:にぎわい fw:1画素の大きさ(m) vd:視線(壁の座標) */
@@ -28,13 +43,13 @@ vec3 room(vec2 q,vec3 vd,vec2 sz,float s,vec3 lc){ // 室内の奥行き：天�
   float D=4.5+3.*h1(vec2(s,3.));vec3 o=vec3(q*sz,0.),d=vd/max(vd.z,.02)*1.;float tz=D;vec2 e=o.xy+d.xy*D;float ty=d.y>0.?(sz.y-o.y)/d.y:-o.y/min(d.y,-1e-4);float tx=d.x>0.?(sz.x-o.x)/max(d.x,1e-4):-o.x/min(d.x,-1e-4);float t=min(tz,min(tx,ty));vec3 h=o+d*t;
   float back=.62+.3*vn(h.xy*1.3+s*9.),c;if(t==ty){if(d.y>0.){vec2 g=abs(fract(h.xz/vec2(1.8,2.4)+s)-.5);c=.55+2.6*step(g.x,.13)*step(g.y,.36);}else{vec2 k=h.xz/vec2(1.5,2.1)+s*7.;float ds=step(abs(fract(k.x)-.5),.32)*step(abs(fract(k.y)-.5),.30);c=.36+.42*ds*h1(floor(k)+s);}}else c=t==tx?.5:back*(.75+.35*h.y/sz.y);
   c*=1.-.4*smoothstep(0.,1.1,1.1-h.y)*step(.35,h1(floor(h.xz*.7)+s));return lc*c;}
-float gSh=1.,gK=0.,gMw=1.;vec3 gA=vec3(.5);uniform float uFn;
+float gSh=1.,gK=0.,gMw=1.,gOc=1.;vec3 gA=vec3(.5);uniform float uFn; // gOc=この面の窓の多さ
 // 壁の色：壁の部分だけ建物ごとの色を乗せる
 
 // 立体で作って光を計算した壁の部品（点灯・消灯・奥行き）を、実在の壁に割り付ける
 vec3 gAl(vec3 alb){return gA*mix(vec3(.62),alb*1.75,gMw);}
 uniform sampler2D tFA,tFB,tFM;uniform float uFz;
-float offOn(vec2 i,float sd,float occ,out float br){float hf=h1(vec2(i.y,sd*3.7)),fo=(hf<.20?.05:hf<.58?.42:.93)*occ;float zn=2.+floor(h1(vec2(i.y,sd+2.))*4.);vec2 z=vec2(floor(i.x/zn),i.y);float hb=h1(i+sd*17.3),zo=step(h1(z+sd*5.9),fo*1.12);br=(.55+.65*h1(z+sd*2.2+50.));return zo*step(hb,.93)+(1.-zo)*step(hb,.02);}
+float offOn(vec2 i,float sd,float occ,out float br){float hf=h1(vec2(i.y,sd*3.7)),fo=(hf<.20?.05:hf<.58?.42:.93)*occ;float zn=2.+floor(h1(vec2(i.y,sd+2.))*4.);vec2 z=vec2(floor(i.x/zn),i.y);float hb=h1(i+sd*17.3),zo=step(h1(z+sd*5.9),fo*1.12);br=exp((h1(z+sd*2.2+50.)-.62)*1.9)*(.80+.35*h1(i+sd*4.1));return zo*step(hb,.90)+(1.-zo)*step(hb,.03);}
 void atlas(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,float side,vec4 s,inout vec3 e,inout float glass){
   gK=0.;float R=ty<.5?(s.x<.4?2.:s.x<.75?0.:1.):ty<1.5?5.:ty<2.5?(side>.5?3.:4.):ty<3.5?6.:ty<5.5?1.:-1.;vec2 dx=dFdx(p),dy=dFdy(p);if(R<0.||p.y<0.||uFz<.5)return;
   float bay=R<.5||R>1.5&&R<2.5?3.2:R<1.5?mix(2.9,3.5,s.y):R<4.5?mix(5.8,7.2,s.y):R<5.5?mix(2.8,3.7,s.y):mix(2.9,4.,s.z),fh=ty<.5?mix(3.8,4.2,s.y):ty<1.5?2.8:ty<2.5?2.95:ty<3.5?mix(3.4,3.9,s.y):3.3;
@@ -42,15 +57,17 @@ void atlas(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,flo
   vec2 g=vec2(p.x,y)/cs,w=fw/cs;float mw=max(w.x,w.y);gK=(1.-smoothstep(.20,.50,mw))*uFz;if(gK<=0.)return;
   float D=R>2.5&&R<4.5?1.35:R>6.5?.5:R>1.5&&R<2.5?.1:.28;vec2 du=dx/cs/8.,dv=dy/cs/8.;float pd=.5*exp2(max(0.,log2(mw*uFn)))/uFn;pd=min(pd,.2);
   vec2 st=vec2(vd.x,vd.y)/max(vd.z,.45)*D/cs,q=g,i,f;float fr=smoothstep(.05,.012,mw);
-  #define CELL(q) i=floor(q);f=clamp(fract(q),pd,1.-pd);float vr=h1(i*vec2(1.91,2.33)+sd*3.3);float k=floor(vr*8.);if(R>6.5&&bu<.22)k=vr<.4?3.:vr<.7?5.:6.;vec2 uv=(vec2(k,R)+vec2(f.x,1.-f.y))/8.;
-  if(fr>0.){float z=0.,n=8.+8.*uHQ,ld=0.;for(float a=0.;a<16.;a+=1.){if(a>=n)break;vec2 t=g+st*z*fr;CELL(t)float hh=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;float dd=clamp((hh+D)/D,0.,1.);q=t;float df=dd-z;if(df<=.01){if(a>0.){float zz=z-1./n*clamp(-df/max(ld-df,.001),0.,1.);q=g+st*zz*fr;}break;}ld=df;z+=1./n;}}
-  CELL(q)vec2 a1=du*vec2(1,-1),a2=dv*vec2(1,-1);vec3 A=textureGrad(tFA,uv,a1,a2).rgb,B=textureGrad(tFB,uv,a1,a2).rgb,M=textureGrad(tFM,uv,a1,a2).rgb;A*=A;B*=B*3.;
+  #define CELL(q) i=floor(q);f=clamp(fract(q),pd,1.-pd);float vr=h1(i*vec2(1.91,2.33)+sd*3.3);float k=floor(vr*8.);if(R>6.5&&bu<.22)k=vr<.4?3.:vr<.7?5.:6.;if(R>.5&&R<1.5&&H>38.){float q3=mod(k,3.);if(q3>.5&&(q3<1.5||ty<.5||ty>4.5))k-=q3;} /* 高い建物には、壁掛けの室外機や色カーテンを付けない */ vec2 uv=(vec2(k,R)+vec2(f.x,1.-f.y))/8.;
+  float fl=0.,fd=0.;if(fr>0.){float z=0.,n=8.+8.*uHQ,ld=0.;for(float a=0.;a<16.;a+=1.){if(a>=n)break;vec2 t=g+st*z*fr;CELL(t)float hh=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;float dd=clamp((hh+D)/D,0.,1.);q=t;float df=dd-z;if(df<=.01){if(a>0.){float lo=z-1./n,hi=z;if(uHQ>.5){for(int b=0;b<5;b++){float m=(lo+hi)*.5;vec2 t=g+st*m*fr;CELL(t)float hh=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;if(clamp((hh+D)/D,0.,1.)-m<=.01)hi=m;else lo=m;}}else hi=z-1./n*clamp(-df/max(ld-df,.001),0.,1.);q=g+st*hi*fr;if(D>1.&&st.y<0.&&hi>.08){vec2 o=vec2(0.,.07/cs.y);float da,db;{CELL(q+o)da=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;}{CELL(q-o)db=textureGrad(tFM,uv,du*vec2(1,-1),dv*vec2(1,-1)).b*2.-1.5;}fl=smoothstep(.10,.28,clamp((da+D)/D,0.,1.)-clamp((db+D)/D,0.,1.))*smoothstep(.09,.15,hi)*fr;fd=hi;}}break;} /* fl=手すりの内側の床。上から見下ろしたとき */ld=df;z+=1./n;}}
+  CELL(q)vec2 a1=du*vec2(1,-1),a2=dv*vec2(1,-1);vec3 A=textureGrad(tFA,uv,a1,a2).rgb,B=textureGrad(tFB,uv,a1,a2).rgb,M=textureGrad(tFM,uv,a1,a2).rgb;A*=A;A=mix(vec3(dot(A,vec3(.30,.59,.11))),A,.52);B*=B*3.;B=mix(vec3(dot(B,vec3(.32,.54,.14))),B,ty>.5&&ty<2.5||ty>3.5&&ty<4.5?.62:.78);
+  if(fl>0.){A=mix(A,vec3(.15,.145,.135),fl);B=mix(B,vec3(.27,.245,.205)*(.30+.70*fd),fl);M=mix(M,vec3(0.,0.,M.b),fl);}
   float tp=gr?1.:step((i.y+.86)*cs.y+gf,H);float on,br=1.;vec3 tn=vec3(1);float h2=h1(i*1.37+sd*7.1+31.);
-  if(gr){on=step(h2,ty<.5?.30+.6*bu:.42+.62*bu)*mix(1.,.45,late);br=.75+.45*bu;}
-  else if(ty<.5||ty>4.5){on=offOn(i,sd,(ty<.5?mix(.42,1.,s.w)*(H>60.?1.:.86):.35)*mix(uLit,uLit*uLit,.5),br);}
-  else if(ty>2.5&&ty<3.5){on=offOn(i,sd,(.40+.45*bu)*mix(uLit,uLit*uLit,.5),br);}
-  else{float hf=R>2.5&&R<4.5?step(.505,f.x):0.;float hb=h1(vec2(i.x*2.+hf,i.y)+sd*17.3);float slow=floor(uTime*.011+hb*40.);if(hb>.92)hb=h1(vec2(hb,slow));float hm=(ty<1.5?.44:ty>3.5?.46:.52)*mix(.45,1.,uLit)*mix(.75,1.25,s.w)*(ty<1.5?step(.18,s.w)*1.1:1.);hm=mix(hm,hm*.38,late);on=step(hb,hm);float hc=h1(vec2(i.x*2.+hf,i.y)*1.7+sd*2.);br=mix(.38,1.1,hc);tn=mix(vec3(1.06,.95,.80),vec3(.92,1.,1.1),step(.72,fract(hc*7.)));
-    if(R>3.5&&R<4.5){float cr=step(.35,s.z)*mix(.7,1.,uLit);on=max(on,cr*step(.55,f.y)*.75);on=max(on,cr*.5);tn=mix(vec3(1),tn,.4);}}
+  float ck=h1(vec2(sd,63.)),cz=h1(vec2(floor(i.x/3.),i.y)+sd*8.7);vec3 ct=mix(vec3(1.07,.96,.78),vec3(.98,1.,.97),smoothstep(.05,.55,ck));ct=mix(ct,vec3(1.12,.91,.66),step(.82,cz)*.8);ct=mix(ct,vec3(.88,1.,1.12),step(cz,.12)*.7);if(ty<.5||ty>4.5||ty>2.5&&ty<3.5)tn=ct*mix(.72,1.12,h1(vec2(sd,67.)));
+  if(gr){tn=vec3(1);on=step(h2,(ty<.5?.30+.6*bu:.42+.62*bu)*(.3+.7*gOc))*mix(1.,.45,late);br=.75+.45*bu;}
+  else if(ty<.5||ty>4.5){on=offOn(i,sd,gOc*(ty<.5?mix(.42,1.,s.w)*(H>60.?1.:.86):.35)*mix(uLit,uLit*uLit,.5),br);}
+  else if(ty>2.5&&ty<3.5){on=offOn(i,sd,gOc*(.40+.45*bu)*mix(uLit,uLit*uLit,.5),br);}
+  else{float hf=R>2.5&&R<4.5?step(.505,f.x):0.;float hb=h1(vec2(i.x*2.+hf,i.y)+sd*17.3);float slow=floor(uTime*.011+hb*40.);if(hb>.92)hb=h1(vec2(hb,slow));float hm=(ty<1.5?.44:ty>3.5?.46:.52)*mix(.45,1.,uLit)*mix(.75,1.25,s.w)*(ty<1.5?step(.18,s.w)*1.1:1.);hm=mix(hm,hm*.38,late)*gOc;on=step(hb,hm);float hc=h1(vec2(i.x*2.+hf,i.y)*1.7+sd*2.);br=mix(.38,1.1,hc);tn=mix(vec3(1.06,.95,.80),vec3(.92,1.,1.1),step(.72,fract(hc*7.)));
+    if(R>3.5&&R<4.5){float cr=step(.35,s.z)*step(.5,gOc)*mix(.7,1.,uLit);on=max(on,cr*step(.55,f.y)*.75);on=max(on,cr*.5);tn=mix(vec3(1),tn,.4);}}
   e=mix(e,B*on*br*tn*tp*.92,gK);glass=mix(glass,M.g*(1.-min(on,1.))*tp,gK);gA=A;gA.r+=0.;gSh=mix(gSh,1.,gK);gMw=M.r;gK*=mix(.0,1.,tp);}
 vec3 facade(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,float side,out float glass){
   glass=0.;if(ty>6.5)return vec3(0);float s0=h1(vec2(sd,1.7)),s1=h1(vec2(sd,5.3)),s2=h1(vec2(sd,9.1)),s3=h1(vec2(sd,13.7));vec3 e=vec3(0);
@@ -77,17 +94,17 @@ vec3 facade(vec2 p,float W,float H,float ty,float sd,float bu,vec2 fw,vec3 vd,fl
       else gSh=mix(1.,1.-.30*pulse(o.y,b.y,b.y+.10,fw.y)-.18*pulse(o.y,0.,.07,fw.y),rel);}}
   float hb=h1(i+sd*17.3),hb2=h1(i*1.37+sd*7.1+31.),on=0.,br=1.,fa=0.,ba=0.;vec3 col=lc,colA=lc;
   if(ty<.5||(ty>4.5&&ty<5.5)||(ty>2.5&&ty<3.5)){ // 事務所・官公庁・店：階と区画でまとまる
-    float occ=(ty<.5?mix(.42,1.,s3)*(H>60.?1.:.86):ty>4.?.20+.25*step(.8,s3):.35+.45*bu)*mix(uLit,uLit*uLit,.5);
+    float occ=gOc*(ty<.5?mix(.42,1.,s3)*(H>60.?1.:.86):ty>4.?.20+.25*step(.8,s3):.35+.45*bu)*mix(uLit,uLit*uLit,.5);
     float hf=h1(vec2(i.y,sd*3.7)),fo=hf<.20?.05:hf<.58?.42:.93;fo=mix(fo,1.,step(.985,hf))*occ;float zn=3.+floor(h1(vec2(i.y,sd+2.))*6.);vec2 z=vec2(floor(i.x/zn),i.y);float hz=h1(z+sd*5.9);
-    float zo=step(hz,fo*1.12);on=zo*step(hb,.95)+(1.-zo)*step(hb,.018*uLit);br=(.62+.62*h1(z+sd*2.2+50.))*mix(.42,1.,step(.27,hb2));
-    fa=mix(zo*.86,fo,smoothstep(.12,.3,w.x/zn*1.))*.86;ba=occ*.52*.86;col=mix(lc,h1(z+sd)>.8?K32:K50,.45*step(.62,h1(z+sd*8.)));}
+    float zo=step(hz,fo*1.12);on=zo*step(hb,.95)+(1.-zo)*step(hb,.018*uLit);br=exp((h1(z+sd*2.2+50.)-.58)*1.8)*mix(.42,1.,step(.27,hb2))*mix(.70,1.12,h1(vec2(sd,67.)));
+    fa=mix(zo*.86,fo,smoothstep(.12,.3,w.x/zn*1.))*.86;ba=occ*.52*.86;{float cq=h1(z+sd*8.);col=mix(lc,cq>.80?K32:cq<.12?K60:K50,(cq>.80||cq<.12)?.75:.20);}}
   else if(ty<2.5&&ty>1.5&&side<.5){ // 共用廊下：階ごとに等間隔の灯り
-    float cor=step(.35,s2);float lx=pulse(f.x,.44,.56,w.x+.02),ly=pulse(f.y,.80,.90,w.y+.02);vec3 cc=mix(K50,K32,step(.5,s3));float dr=1.-.6*rel*pulse(f.x,.14,.32,w.x)*step(f.y,.74);e+=dr*see*cc*cor*(mix(mix(lx*ly*1.9,.12*ly*1.9,sx),.018,sy)+.13*mix(pulse(f.y,.36,.95,w.y),.6,sy)*(1.-.5*abs(f.x-.5)))*top*mix(.7,1.,uLit);on=step(hb,.12*uLit);fa=ba=.12*uLit;col=K32;}
+    float cor=step(.35,s2)*step(.5,gOc);float lx=pulse(f.x,.44,.56,w.x+.02),ly=pulse(f.y,.80,.90,w.y+.02);vec3 cc=mix(K50,K32,step(.5,s3));float dr=1.-.6*rel*pulse(f.x,.14,.32,w.x)*step(f.y,.74);e+=dr*see*cc*cor*(mix(mix(lx*ly*1.9,.12*ly*1.9,sx),.018,sy)+.13*mix(pulse(f.y,.36,.95,w.y),.6,sy)*(1.-.5*abs(f.x-.5)))*top*mix(.7,1.,uLit);on=step(hb,.12*uLit);fa=ba=.12*uLit;col=K32;}
   else if(ty<2.5&&ty>.5){ // 住まい：部屋ごとに違う
-    float hm=(ty<1.5?.42:.50)*mix(.45,1.,uLit)*(ty<1.5?step(.22,s3)*1.25:mix(.8,1.2,s3));hm=mix(hm,hm*.36,late);float slow=floor(uTime*.011+hb*40.);float q=hb2<.09?h1(vec2(hb,slow)):hb;on=step(q,hm);
+    float hm=(ty<1.5?.42:.50)*mix(.45,1.,uLit)*(ty<1.5?step(.22,s3)*1.25:mix(.8,1.2,s3));hm=mix(hm,hm*.36,late)*gOc;float slow=floor(uTime*.011+hb*40.);float q=hb2<.09?h1(vec2(hb,slow)):hb;on=step(q,hm);
     br=mix(.35,1.05,h1(i+sd*2.+7.));br*=hb2>.93?.62+.38*vn(vec2(uTime*2.6+hb*50.,1.)):1.;fa=ba=hm*.7;col=mix(K27,K40,smoothstep(.35,1.,hb2));col=mix(col,K60,step(.90,h1(i+sd*4.)));col=mix(col,vec3(.62,.80,1.),step(.93,hb2)*.6);colA=K32;
     if(ty>1.5){float cu=smoothstep(.02,.2,abs(f.x-.49));br*=mix(.55,1.,cu*step(.3,hb))*mix(1.,.72+.5*vn(vec2(p.x*5.5,i.y+sd)),1.-smoothstep(.03,.12,w.x))*mix(1.,.8+.35*f.y,1.-sy);cy=mix(cy,cy*mix(.30,1.,smoothstep(.34,.42,f.y)),1.-sy);}}
-  else if(ty<4.5){float hm=.44*mix(.5,1.,uLit);on=step(hb,hm)*(1.-.5*late*step(.5,hb2));br=mix(.35,1.,hb2);fa=ba=hm*.68;col=mix(K27,K40,.35*h1(i+sd));}
+  else if(ty<4.5){float hm=.44*mix(.5,1.,uLit)*gOc;on=step(hb,hm)*(1.-.5*late*step(.5,hb2));br=mix(.35,1.,hb2);fa=ba=hm*.68;col=mix(K27,K40,.35*h1(i+sd));}
   else{on=step(hb,.05);fa=ba=.03;}
   if(ty<.5||ty>2.5){ // ブラインドの降り方、明るさのばらつき、階段室
     float bl=h1(vec2(i.x,i.y)*1.9+sd*4.4),bz=h1(vec2(floor(i.x/3.),i.y)+sd*6.1);float cv=bz<.45?0.:(.25+.75*bl)*step(bl,.86);float ed=mix(r.w,r.z,cv);float in_=smoothstep(ed+.03+w.y,ed-.03,f.y);br*=mix(.42+.2*bl,1.,mix(in_,1.-cv*.6,sy))*exp((h1(i+sd*3.3+70.)-.66)*1.7);
