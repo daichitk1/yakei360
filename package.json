@@ -3,6 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "description": "夜景360：横浜と東京の夜景スポットを3Dで見るサイト",
-  "scripts": { "build": "python3 build.py" },
-  "dependencies": { "esbuild": "^0.28.2", "three": "^0.170.0" }
+  "scripts": {
+    "build": "python3 build.py",
+    "deploy": "npm run build && cf deploy ./dist"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "cf": "^1.4.0"
+  }
 }

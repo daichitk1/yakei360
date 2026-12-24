@@ -12,6 +12,17 @@ python3 -m http.server -d dist 8000
 
 http://localhost:8000 を開きます。画面側のコードを直すだけなら、必要なのはこれで全部です。
 
+## 公開のしかた
+
+https://yakei360.cat-and-mountain.com/ に、Cloudflare Workers で公開しています。push しただけでは更新されません。Node.js 22.19 以上が必要です。
+
+```sh
+npx cf auth login             # 初回だけ
+npm run deploy                # 組み立てて公開する
+```
+
+公開先の名前とドメインは `cloudflare.config.ts` にあります。
+
 ## 中身
 
 | 場所 | 役割 |
@@ -35,6 +46,7 @@ http://localhost:8000 を開きます。画面側のコードを直すだけな�
 | `app/data/` | 加工済みの街のデータ。`sky-*-t.bin` は、街のデータに抜けていた高い建物とビルの壁の一部、航空写真の範囲の外にある緑地の木を `tools/fill.py` で補ったもの |
 | `app/licenses.txt` | 配布物に入れる、ほかの方の制作物の使用条件 |
 | `build.py` | 配布用にまとめる |
+| `cloudflare.config.ts` | 公開先の設定 |
 | `tools/` | データを作るときと、表示を確かめるときに使ったスクリプト |
 
 `tools/` は制作時の作業場所（`/home/claude`）で動かす前提の書き方です。数GBの元データはここに入れていないので、街のデータを一から作り直すには、元データの取得と場所の書き換えが必要です。
