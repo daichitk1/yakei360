@@ -112,7 +112,7 @@ const pad = () => wideQ.matches ? { l: panel() + 38, r: 96, t: vh() <= 480 ? 80 
 // 前に開いている途中で落ちていたら、次は軽い表示で開く
 let gT = 0; const guard = () => { mem.set('open', '1'); clearTimeout(gT); gT = setTimeout(() => mem.set('open', '0'), 9000); }; addEventListener('pagehide', () => mem.set('open', '0'));
 // 画面遷移中のリクエストだけを中断する。共有の遠景と先読みは別に管理する。
-let navigation;
+let navigation, contextLost = false;
 function cancel() {
   navigation?.abort();
   navigation = null;
@@ -136,6 +136,7 @@ function finish(signal) {
   busy = false;
 }
 async function setCity(c, quiet, retry = () => setCity(c)) {
+  if (contextLost) return false;
   if (S.spot) leave(false);
   if (F.on) land(false);
   const signal = begin(); guard(); const L0 = $('load'), first = !DATA[c] || !M?.data[c];
@@ -143,7 +144,25 @@ async function setCity(c, quiet, retry = () => setCity(c)) {
   try {
     await M.open(c, n => { if (!signal.aborted) bar(n / ({ yokohama: coarse ? 1.9e6 : 3.3e6, tokyo: coarse ? 7.4e6 : 1.02e7 }[c]) * .95); }, signal, json(c, signal));
     if (signal.aborted) return false;
-    S.city = c; mem.set('city', c); hotK = null; paint(); M.pts = LIST; M.tilt = tilt(); M.home(vw(), vh(), pad()); M.clamp(); $('cards')?.scrollTo({ left: 0, top: 0 }); need = 3; if (!quiet) { draw(0); L0.classList.add('out'); }
+    S.city = c;
+    mem.set('city', c);
+    hotK = null;
+    paint();
+    M.pts = LIST;
+    M.tilt = tilt();
+    M.home(vw(), vh(), pad());
+    M.clamp();
+    $('cards')?.scrollTo({ left: 0, top: 0 });
+    need = 3;
+    if (!quiet) {
+      draw(0);
+      L0.classList.add('out');
+    }
+    // 地図の URL だけでは、別の都市を読み込んだ後に戻る先を判別できない。
+    if (!location.hash) {
+      try { history.replaceState({ ...history.state, yakeiCity: c }, ''); }
+      catch { /* 履歴へ保存できない環境では現在の都市を使う */ }
+    }
     return true;
   } catch (e) {
     if (signal.aborted) return false;
@@ -176,12 +195,23 @@ const bin = async (k, on, signal) => {
   }
   return data;
 };
-const setHash = k => { const h = '#' + (k || ''); if (location.hash !== h && (k || location.hash)) { try { history.pushState(null, '', k ? h : '#'); } catch { location.hash = h; } } };
+function setHash(key) {
+  if (location.hash.slice(1) === key) return true;
+  const hash = '#' + key;
+  try { history.pushState(key ? null : { yakeiCity: S.city }, '', hash); }
+  catch {
+    // hashchange が遷移を開始するので、呼び出し側では二重に開始しない。
+    location.hash = hash;
+    return false;
+  }
+  return true;
+}
 const baseFov = () => { const a = vw() / vh(); return a < .75 ? 37 : a < 1.2 ? 50 : 62; };
 async function go(k, push = true) {
-  if (!INFO[k]) return;
+  if (contextLost || !Object.hasOwn(INFO, k)) return;
   const o = LIST.find(q => q.k === k);
-  if (!o) return;
+  // 読み込み中もブラウザの「戻る」で中断できるよう、履歴を先に確定する。
+  if (!o || (push && !setHash(k))) return;
   if (F.on) land(false);
   const signal = begin();
   const from = S.spot, L0 = $('load'); $('l-t').textContent = pick(o.i.n); $('l-p').textContent = pick(o.i[S.mode]); bar(0);
@@ -193,12 +223,32 @@ async function go(k, push = true) {
     await N.load(data, S.city, undefined, signal);
     if (signal.aborted) return;
     bar(1);
-    S.spot = k; N.u.uSunAz.value = SUN.az; Object.assign(view, { yaw: hero(o), pitch: pitch0(o), fov: baseFov() * (o.i.wide || 1), vy: 0, vp: 0, to: null }); if (!from) { view.tt = N.t = S.time; } else N.setTime(view.tt);
-    $('map').hidden = true; $('view').hidden = false; document.title = `${pick(o.i.n)} | ${t('title')}`; sheet(true); if (push) setHash(k); N.setTime(view.tt); N.yaw = view.yaw; N.pitch = view.pitch; N.fov = view.fov; need = 3; draw(performance.now() / 1e3); await sleep(30); if (signal.aborted) return; L0.classList.add('out'); hint(); if (kb) cv.focus({ preventScroll: true });
+    S.spot = k;
+    N.u.uSunAz.value = SUN.az;
+    Object.assign(view, { yaw: hero(o), pitch: pitch0(o), fov: baseFov() * (o.i.wide || 1), vy: 0, vp: 0, to: null });
+    if (!from) view.tt = N.t = S.time;
+    else N.setTime(view.tt);
+    $('map').hidden = true;
+    $('view').hidden = false;
+    document.title = `${pick(o.i.n)} | ${t('title')}`;
+    sheet(true);
+    N.setTime(view.tt);
+    N.yaw = view.yaw;
+    N.pitch = view.pitch;
+    N.fov = view.fov;
+    need = 3;
+    draw(performance.now() / 1e3);
+    await sleep(30);
+    if (signal.aborted) return;
+    L0.classList.add('out');
+    hint();
+    if (kb) cv.focus({ preventScroll: true });
     const i = shown().findIndex(q => q.k === k), nx = shown()[(i + 1) % shown().length]; if (nx && nx.k !== k && !navigator.connection?.saveData) setTimeout(() => S.spot === k && prefetch(nx.k), 2500);
   } catch (e) {
     if (signal.aborted) return;
-    cache.delete(k); cancel(); fail(e, () => go(k, push));
+    cache.delete(k);
+    cancel();
+    fail(e, () => go(k, push));
   } finally { finish(signal); }
 }
 // 最初に向く方角：画角の中に、よく見える名所がいちばん多く入る向き
@@ -210,8 +260,28 @@ function hero(o) {
 }
 const pitch0 = o => (o.i.pit ?? (o.y > 80 ? (vh() > vw() ? -6 : -8) : (vh() > vw() ? 7 : 6))) * D;
 function leave(push = true) {
-  cancel(); if (!S.spot) { if (push) setHash(''); return; } S.spot = null; $('view').hidden = true; $('map').hidden = false; $('map').style.opacity = ''; document.title = t('title'); if (push) setHash('');
-  if (M._back) { [M.tx, M.tz, M.dist, M.pad] = M._back; M._back = null; } else M.home(vw(), vh(), pad()); paint(); N.clear(); N.setTime(2); need = 3;
+  if (contextLost) return;
+  cancel();
+  if (!S.spot) {
+    if (push) setHash('');
+    return;
+  }
+  S.spot = null;
+  $('view').hidden = true;
+  $('map').hidden = false;
+  $('map').style.opacity = '';
+  document.title = t('title');
+  if (push) setHash('');
+  if (M._back) {
+    [M.tx, M.tz, M.dist, M.pad] = M._back;
+    M._back = null;
+  } else {
+    M.home(vw(), vh(), pad());
+  }
+  paint();
+  N.clear();
+  N.setTime(2);
+  need = 3;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms)), tween = (ms, f) => new Promise(r => { const a = performance.now(), g = () => { const x = Math.min(1, (performance.now() - a) / ms); f(x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2); x < 1 ? requestAnimationFrame(g) : r(); }; g(); });
 let hinted = 0; function hint() { const e = $('hint'); if (hinted) { e.hidden = true; return; } hinted = 1; const a = T[coarse ? 'hint' : 'hintW'][L]; e.innerHTML = a.join('<br>'); e.hidden = false; e.style.opacity = 1; const off = () => { e.style.opacity = 0; setTimeout(() => e.hidden = true, 500); }; setTimeout(off, 4200); cv.addEventListener('pointerdown', off, { once: true }); }
@@ -258,12 +328,34 @@ const F = { on: false, auto: true, go: true, alt: 1, s: 0, oy: 0, op: 0, vy: 0, 
 const makeCurve = c => { const P = TOUR[c], n = P.length, L = []; let s = 0, last = null; const at = u => { const i = Math.floor(u), f = u - i, q = k => P[(i + k + n) % n], h = d => { const [a, b, c, e] = [-1, 0, 1, 2].map(k => q(k)[d]); return .5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - e) * f * f + (3 * b - a - 3 * c + e) * f * f * f); }; return [h(0), h(1)]; }; for (let i = 0; i <= n * 60; i++) { const p = at(i / 60 % n); if (last) s += Math.hypot(p[0] - last[0], p[1] - last[1]); L.push([s, ...p]); last = p; } return { c, L, len: s, at(d) { d = ((d % s) + s) % s; let a = 0, b = L.length - 1; while (b - a > 1) { const m = (a + b) >> 1; L[m][0] > d ? b = m : a = m; } const k = (d - L[a][0]) / (L[b][0] - L[a][0] || 1); return [L[a][1] + (L[b][1] - L[a][1]) * k, L[a][2] + (L[b][2] - L[a][2]) * k]; } }; };
 const wrap = a => { a %= 2 * Math.PI; return a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a; };
 async function fly(push = true) {
-  if (F.on || !M.pts) return;
+  if (contextLost || F.on || !M.pts) return;
+  if (push && !setHash('sky-' + S.city)) return;
   if (S.spot) leave(false);
   const signal = begin();
   try {
-    guard(); M.near(); $('map').style.opacity = 0; await tween(calm ? 1 : 420, () => 0); if (signal.aborted) return; const c = curve = makeCurve(S.city), p = c.at(0), q = c.at(160); F.on = true; F.auto = true; F.go = true; F.s = 0; F.oy = F.op = F.vy = F.vp = 0; F.sp = 30; M._home = [M.tx, M.tz, M.dist, { ...M.pad }];
-    M.fly = { x: p[0], z: p[1], y: ALT[F.alt], yaw: Math.atan2(q[0] - p[0], -(q[1] - p[1])), pitch: -.2, roll: 0 }; M.fov = 58; view.tt = S.time = 2; N.setTime(2); $('map').hidden = true; $('fly').hidden = false; $('fly').classList.remove('clean'); flyUI(); if (push) setHash('sky-' + S.city); document.title = `${T.skyT[S.city][L]} | ${t('title')}`; need = 3;
+    guard();
+    M.near();
+    $('map').style.opacity = 0;
+    await tween(calm ? 1 : 420, () => 0);
+    if (signal.aborted) return;
+    const c = curve = makeCurve(S.city), p = c.at(0), q = c.at(160);
+    F.on = true;
+    F.auto = true;
+    F.go = true;
+    F.s = 0;
+    F.oy = F.op = F.vy = F.vp = 0;
+    F.sp = 30;
+    M._home = [M.tx, M.tz, M.dist, { ...M.pad }];
+    M.fly = { x: p[0], z: p[1], y: ALT[F.alt], yaw: Math.atan2(q[0] - p[0], -(q[1] - p[1])), pitch: -.2, roll: 0 };
+    M.fov = 58;
+    view.tt = S.time = 2;
+    N.setTime(2);
+    $('map').hidden = true;
+    $('fly').hidden = false;
+    $('fly').classList.remove('clean');
+    flyUI();
+    document.title = `${T.skyT[S.city][L]} | ${t('title')}`;
+    need = 3;
     const h = $('f-hint'); h.innerHTML = T[coarse ? 'fh' : 'fhW'][L].join('<br>'); h.hidden = false; h.style.opacity = 1; setTimeout(() => { h.style.opacity = 0; setTimeout(() => h.hidden = true, 500); }, 5200);
   } catch (e) {
     if (signal.aborted) return;
@@ -271,7 +363,26 @@ async function fly(push = true) {
     fail(e, () => fly(push));
   } finally { finish(signal); }
 }
-function land(push = true) { cancel(); if (!F.on) { if (push) setHash(''); return; } F.on = false; M.fly = null; M.v.uLong.value = 0; $('fly').hidden = true; $('map').hidden = false; $('map').style.opacity = ''; [M.tx, M.tz, M.dist, M.pad] = M._home; N.setTime(2); document.title = t('title'); if (push) setHash(''); paint(); need = 3; }
+function land(push = true) {
+  if (contextLost) return;
+  cancel();
+  if (!F.on) {
+    if (push) setHash('');
+    return;
+  }
+  F.on = false;
+  M.fly = null;
+  M.v.uLong.value = 0;
+  $('fly').hidden = true;
+  $('map').hidden = false;
+  $('map').style.opacity = '';
+  [M.tx, M.tz, M.dist, M.pad] = M._home;
+  N.setTime(2);
+  document.title = t('title');
+  if (push) setHash('');
+  paint();
+  need = 3;
+}
 function flyUI() {
   $('f-nm').textContent = T.skyT[S.city][L]; $('f-back').setAttribute('aria-label', t('back')); const b = (i, h, on) => { $(i).innerHTML = h; if (on != null) $(i).setAttribute('aria-pressed', on); };
   b('f-auto', T.auto[L].join('<br>'), F.auto); b('f-go', T.go_[L][F.go ? 1 : 0]); b('f-long', T.long[L][0], M.v.uLong.value > 0); b('f-lab', T.labS[L][0], F.lab); b('f-q', `${t('qn')}<br>${T.qual[L][Q.m]}`);
@@ -305,8 +416,22 @@ function quality() {
 }
 
 /* ───── 描画 ───── */
-let last = 0, cost = 16, t0 = performance.now();
-document.addEventListener('visibilitychange', () => { sampling = false; });
+let last = null, cost = 16, t0 = performance.now();
+let hiddenAt = document.hidden ? t0 : null;
+document.addEventListener('visibilitychange', () => {
+  sampling = false;
+  last = null;
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    keys.clear();
+    ptr.clear();
+    pinch = 0;
+  } else {
+    if (hiddenAt !== null) t0 += performance.now() - hiddenAt;
+    hiddenAt = null;
+    need = 3;
+  }
+});
 function draw(now) {
   if (!S.spot && !M.scene) return;
   const map = !S.spot; if (map) { N.render(now, M); F.on ? flyMarks() : pins(); } else { N.yaw = view.yaw; N.pitch = view.pitch; N.fov = view.fov; N.shift = wideQ.matches ? (panel() + 16) / 2 : 0; N.render(now); marks(); }
@@ -331,8 +456,15 @@ function resize() {
   if (S.spot) view.fov = clamp(view.fov, 20, 95);
 }
 function loop(ts) {
-  requestAnimationFrame(loop); if (document.hidden || busy || !M?.pts) { sampling = false; last = ts; return; }
-  const dt = Math.min(.06, (ts - last) / 1000), v = view;
+  if (contextLost) return;
+  requestAnimationFrame(loop);
+  if (document.hidden || busy || !M?.pts) {
+    sampling = false;
+    last = null;
+    return;
+  }
+  const iv = last === null ? 0 : ts - last;
+  const dt = Math.min(.06, iv / 1000), v = view;
   if (F.on) { flyStep(dt); if (Math.abs(v.tt - S.time) > .003) { v.tt = calm ? S.time : v.tt + (S.time - v.tt) * (1 - Math.exp(-dt * 2.2)); N.setTime(v.tt); need = Math.max(need, 2); } }
   else if (S.spot) {
     if (v.to) { const k = 1 - Math.exp(-dt * 5); v.yaw += (v.to[0] - v.yaw) * k; v.pitch += (v.to[1] - v.pitch) * k; v.fov += (v.to[2] - v.fov) * k; need = Math.max(need, 2); if (Math.abs(v.to[0] - v.yaw) + Math.abs(v.to[1] - v.pitch) < .002) v.to = null; }
@@ -342,8 +474,12 @@ function loop(ts) {
   } else if (Math.abs(M.vx || 0) + Math.abs(M.vz || 0) > 1 && !ptr.size) { M.tx += M.vx * dt; M.tz += M.vz * dt; M.clamp(); const k = Math.exp(-dt * 4.5); M.vx *= k; M.vz *= k; need = 2; }
   const active = need > 0, gap = active ? 0 : calm || (!S.spot && !F.on) ? 1e9 : clamp(cost * 2.2, 45, 1200); // 止まっている間は水面と車の灯りだけをゆっくり
   if (!active) sampling = false;
-  if (ts - last < gap - 4) return; const iv = ts - last; last = ts; if (need > 0) need--;
-  draw((ts - t0) / 1000 + 100); if (iv < 2000 && (active || iv > gap * 1.6)) cost += ((active ? iv : iv - gap) - cost) * .15;
+  if (last !== null && iv < gap - 4) return;
+  last = ts;
+  if (active) need--;
+  if (iv < 2000 && (active ? sampling : iv > gap * 1.6)) {
+    cost += ((active ? iv : iv - gap) - cost) * .15;
+  }
   const previous = qualityState;
   qualityState = nextQuality(previous, active && sampling ? iv : null);
   sampling = active;
@@ -351,6 +487,8 @@ function loop(ts) {
     M.q = qualityState.map;
     resizeRenderer();
   }
+  // サイズ変更はキャンバスを消すので、同じフレームのうちに描き直す。
+  draw((ts - t0) / 1000 + 100);
 }
 
 /* ───── 操作 ───── */
@@ -387,12 +525,15 @@ $('grab').onclick = () => { if (!wideQ.matches) open_(!$('info').classList.conta
 const compass = () => { $('comp').innerHTML = (L ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] : ['北', '北東', '東', '南東', '南', '南西', '西', '北西']).map(c => `<span>${c}</span>`).join(''); };
 $('about-b').onclick = () => { const d = $('about'); d.innerHTML = ABOUT[L]; d.showModal(); d.scrollTop = 0; const h = d.querySelector('h2'); h.tabIndex = -1; h.style.outline = 'none'; h.focus(); d.querySelector('button').onclick = () => d.close(); }; $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
 const fromHash = async () => {
+  if (contextLost) return;
   const k = location.hash.slice(1), sk = /^sky-(yokohama|tokyo)$/.exec(k);
   cancel();
   if (F.on && sk?.[1] === S.city) return;
   if (F.on) land(false);
   if (S.spot && k === S.spot) return;
-  const c = sk?.[1] || Object.keys(T.city).find(c => CITY[c].includes(k)) || S.city;
+  const savedCity = history.state?.yakeiCity;
+  const mapCity = !k && Object.hasOwn(CITY, savedCity) ? savedCity : S.city;
+  const c = sk?.[1] || Object.keys(T.city).find(c => CITY[c].includes(k)) || mapCity;
   if (S.spot && (!INFO[k] || c !== S.city)) leave(false);
   if ((!M.pts || c !== S.city) && !await setCity(c, false, fromHash)) return;
   if (location.hash.slice(1) !== k) return;
@@ -415,7 +556,14 @@ const ABOUT = [`<h2>このサイトについて</h2><p>横浜と東京の夜景�
 (async () => {
   try { N = new Night(cv, coarse); } catch (e) { console.error(e); $('l-t').textContent = L ? '3D is not available here' : '3Dを表示できません'; $('l-p').textContent = L ? 'Please open this page in an up-to-date browser with WebGL 2.' : 'WebGL 2 に対応した新しいブラウザで開いてください。'; return; }
   M = new Sky(N, coarse); M.lite = mem.get('open') === '1'; M.onMore = () => { need = 3; }; N.setTime(2); quality(); $('l-t').textContent = t('title'); $('l-p').textContent = t('load0'); compass(); document.title = t('title');
-  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); cancel(); clearTimeout(gT); mem.set('open', '1'); fail(new Error('context lost'), () => location.reload()); });
+  cv.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    contextLost = true;
+    cancel();
+    clearTimeout(gT);
+    mem.set('open', '1');
+    fail(new Error('context lost'), () => location.reload());
+  });
   const hk = location.hash.slice(1), mc = mem.get('city'), mm = mem.get('mode'); if (W[mm]) S.mode = mm; const sk = /^sky-(yokohama|tokyo)$/.exec(hk); const c = sk ? sk[1] : INFO[hk] ? (CITY.tokyo.includes(hk) ? 'tokyo' : 'yokohama') : CITY[mc] ? mc : 'yokohama';
   const fz = N.facades(() => { need = 3; }).catch(e => console.warn(e)); S.city = c; await fromHash(); window.yakei.fz = fz; measure(); requestAnimationFrame(loop); if (!sk && !INFO[hk] && !calm) setTimeout(() => shown()[0] && !S.spot && prefetch(shown()[0].k), 3000);
   document.fonts?.ready.then(() => { if (M.pts && !S.spot) paint(); measure(); });

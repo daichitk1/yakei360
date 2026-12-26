@@ -23,7 +23,8 @@ url = f'http://127.0.0.1:{server.server_port}/'
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=which('chromium'), args=['--enable-unsafe-swiftshader'])
     page = browser.new_page(reduced_motion='reduce', viewport={'width': 400, 'height': 300})
-    page.set_default_timeout(90000)
+    page.set_default_timeout(180000)
+    page.route('https://**/*', lambda route: route.abort())
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.add_init_script("""
@@ -32,12 +33,13 @@ with sync_playwright() as pw:
       window.hits = {};
       window.fetch = async (url, options) => {
         hits[url] = (hits[url] || 0) + 1;
-        if (url === 'data/sky-tokyo-a.json' && hits[url] === 1) {
+        if (url === 'data/sky-tokyo-a.json' && hits[url] === 1 && location.hash !== '#asakusa') {
           const response = await original(url);
           await new Promise(resolve => window.releaseCity = resolve);
           return response;
         }
         if (url === 'data/kitte.json' && hits[url] === 1) return new Response('', {status: 503});
+        if (url === 'data/asakusa.json') await new Promise(resolve => window.releaseSpot = resolve);
         if (url === 'data/akarenga.json') await new Promise(resolve => window.release = resolve);
         if (url === 'data/sky-far.json' && location.search && !window.failed) {
           window.failed = true;
@@ -88,6 +90,26 @@ with sync_playwright() as pw:
     page.emulate_media(reduced_motion='reduce')
     page.goto(url)
     page.wait_for_function('window.yakei?.LIST.length && !yakei.busy()')
+    # Tokyo is already visible when the user goes back during the spot fetch.
+    page.evaluate("yakei.setCity('yokohama')")
+    page.evaluate("location.hash = 'asakusa'")
+    page.wait_for_function("!!window.releaseSpot && yakei.M.city === 'tokyo'")
+    page.go_back()
+    page.evaluate('releaseSpot()')
+    page.wait_for_function("!location.hash && !yakei.busy()")
+    assert page.evaluate("[yakei.M.city, yakei.S.city, yakei.S.spot]") == ['yokohama', 'yokohama', None]
+    print('back after city change OK', flush=True)
+
+    # Exercise the real click handler, which must create history before fetch finishes.
+    page.evaluate("document.querySelector('.card[data-k=akarenga]').click()")
+    page.wait_for_function("!!window.release")
+    assert page.evaluate("location.hash") == '#akarenga'
+    page.go_back()
+    page.evaluate("release()")
+    page.wait_for_function("!location.hash && !yakei.busy()")
+    assert page.evaluate("!yakei.S.spot && !map.hidden")
+    page.goto(url)
+    page.wait_for_function('window.yakei?.LIST.length && !yakei.busy()')
     # Complete a superseded Tokyo request even though its fetch ignored abort.
     page.evaluate("() => { window.old = yakei.setCity('tokyo') }")
     page.wait_for_function('!!window.releaseCity')
@@ -122,7 +144,64 @@ with sync_playwright() as pw:
     page.evaluate("document.getElementById('l-r').click()")
     page.wait_for_function("!yakei.busy() && (yakei.F.on || !document.getElementById('l-r').hidden)")
     retry = page.evaluate("[yakei.F.on, load.classList.contains('out'), document.getElementById('l-r').hidden]")
-    print('retry', retry, 'errors', errors)
+    print('retry', retry, 'errors', errors, flush=True)
+
+    # Step the actual frame loop with synthetic intervals. Only the renderer
+    # is stubbed. A late canvas resize would erase the frame we just drew.
+    page.evaluate("yakei.land()")
+    page.evaluate("yakei.fly()")
+    page.wait_for_function("yakei.F.on && !yakei.busy()")
+    page.evaluate("""() => {
+      const request = window.requestAnimationFrame;
+      window.restoreFrames = () => { window.requestAnimationFrame = request; };
+      window.requestAnimationFrame = callback => { window.nextFrame = callback; };
+    }""")
+    page.wait_for_function("!!window.nextFrame", polling=50)
+    sequence = page.evaluate("""() => {
+      const {N, M, F} = yakei, events = [];
+      let now = performance.now();
+      N.size = (w,h,dpr) => { events.push('size'); N.dpr = dpr; };
+      N.render = () => events.push('render');
+      const step = dt => { events.length = 0; nextFrame(now += dt); };
+      let resize;
+      for(let i=0; i<15; i++){
+        step(40);
+        if(events.includes('size')) resize = [...events];
+      }
+      const low = [N.dpr, M.q];
+      for(let i=0; i<482; i++) step(16);
+      const distance = F.s;
+      const hide = hidden => {
+        Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      hide(true);
+      step(5000);
+      hide(false);
+      step(16);
+      const resumed = F.s === distance;
+      delete document.hidden;
+      restoreFrames();
+      return [resize,low,[N.dpr,M.q],resumed];
+    }""")
+    print('controlled frames', sequence, flush=True)
+    assert sequence == [['size', 'render'], [.8, .88], [1, 1], True]
+
+    # Inject a loss event while a visit is pending. A history change must not
+    # hide the only way to reload after the graphics context was lost.
+    page.goto(url)
+    page.wait_for_function('window.yakei?.LIST.length && !yakei.busy()')
+    page.evaluate("() => { window.visit = yakei.go('akarenga'); }")
+    page.wait_for_function('!!window.release')
+    page.evaluate('''async () => {
+        document.querySelector('#gl').dispatchEvent(new Event('webglcontextlost', {cancelable:true}));
+        release();
+        await visit;
+    }''')
+    page.go_back()
+    page.wait_for_function('!location.hash')
+    assert page.evaluate("!yakei.S.spot && !load.classList.contains('out') && !document.getElementById('l-r').hidden")
+    print('context loss UI OK', flush=True)
     browser.close()
     assert back == [None, '', True] and flight == [False, '', ''] and retry == [True]*3 and not errors
     assert city == ['yokohama', 'yokohama', False]
