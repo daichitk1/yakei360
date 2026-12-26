@@ -110,9 +110,19 @@ function pins() {
 const tilt = () => vh() > vw() ? .5 : .82;
 const pad = () => wideQ.matches ? { l: panel() + 38, r: 96, t: vh() <= 480 ? 80 : 110, b: vh() <= 480 ? 30 : 60 } : { l: 34, r: 34, t: $('bar').offsetHeight + 74, b: 215 };
 // 前に開いている途中で落ちていたら、次は軽い表示で開く
-let gT = 0; const guard = () => { mem.set('open', '1'); clearTimeout(gT); gT = setTimeout(() => mem.set('open', '0'), 9000); }; addEventListener('pagehide', () => mem.set('open', '0'));
+let gT = 0, contextLost = false;
+function guard() {
+  mem.set('open', '1');
+  clearTimeout(gT);
+  gT = setTimeout(() => mem.set('open', '0'), 9000);
+}
+addEventListener('pagehide', () => {
+  // WebGL 消失後の再読み込みでも pagehide が発火する。次の起動まで保護を残す。
+  if (!contextLost) mem.set('open', '0');
+});
+
 // 画面遷移中のリクエストだけを中断する。共有の遠景と先読みは別に管理する。
-let navigation, contextLost = false;
+let navigation;
 function cancel() {
   navigation?.abort();
   navigation = null;

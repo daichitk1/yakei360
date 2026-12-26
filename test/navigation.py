@@ -201,7 +201,15 @@ with sync_playwright() as pw:
     page.go_back()
     page.wait_for_function('!location.hash')
     assert page.evaluate("!yakei.S.spot && !load.classList.contains('out') && !document.getElementById('l-r').hidden")
-    print('context loss UI OK', flush=True)
+    page.evaluate("localStorage.setItem('yakei.q', '2')")
+    with page.expect_navigation():
+        page.locator('#l-r').click()
+    page.wait_for_function("window.yakei?.LIST.length && !yakei.busy()")
+    assert page.evaluate("yakei.M.lite && yakei.N.dpr === .8 && yakei.M.q === .5")
+    page.reload()
+    page.wait_for_function("window.yakei?.LIST.length && !yakei.busy()")
+    assert page.evaluate("!yakei.M.lite && yakei.N.dpr === .8 && yakei.M.q === .5")
+    print('context loss, lightweight retry and normal reload OK', flush=True)
     browser.close()
     assert back == [None, '', True] and flight == [False, '', ''] and retry == [True]*3 and not errors
     assert city == ['yokohama', 'yokohama', False]
