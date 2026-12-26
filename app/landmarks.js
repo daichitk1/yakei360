@@ -5,7 +5,7 @@ import { HASH, SKY as SKY0, AIRU } from './air.js';
 const SKY = SKY0 + AIRU + 'vec4 fogm(vec3 c,vec3 w){return vec4(clamp(air(c,w),0.,6.),1.);}';
 
 export function landmarks(N, city, eye, map) {
-  let disposeClock;
+  const textures = [];
   const G = new THREE.Group(), ups = [], M = MARKS[city], E = new THREE.Vector3(eye[0], eye[1], eye[2]);
   const V = (x, y, z) => new THREE.Vector3(x, y, z).sub(E);
   const mat = (fs, uni = {}, o = {}) => N.mat({ side: THREE.DoubleSide, uniforms: uni, vertexShader: `attribute vec3 aC;varying vec3 vC,vW;varying vec2 vU;void main(){vC=aC;vU=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`, fragmentShader: HASH + SKY + `varying vec3 vC,vW;varying vec2 vU;uniform float uAmb,uLit;` + fs, ...o });
@@ -110,13 +110,8 @@ export function landmarks(N, city, eye, map) {
         float w=.35+.65*smoothstep(-.2,.6,sin(vU.y*9.-t*2.2+i*.4));c*=w*1.5;gl_FragColor=vec4(fogm(c*(uLit>.45?1.:.05),vW).rgb,.92);}`, {}, { transparent: true, depthWrite: false }), { renderOrder: 3 });
       for (let i = 0; i < 60; i++) { const a = i / 60 * 6.2832; box(at(a, R + 2.2).add(new THREE.Vector3(0, -1.5, 0)), 3, 3, 3, az, [.75, .78, .8]); lamp(at(a, R + 2), [1.15, 1.2, 1.25], .8); }
       const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const cx = cv.getContext('2d'), tx = new THREE.CanvasTexture(cv); let last = ''; const clock = () => { const s = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Tokyo' }).format(new Date()); if (s === last) return; last = s; cx.fillStyle = '#02070a'; cx.fillRect(0, 0, 256, 128); cx.fillStyle = '#fff0d0'; cx.font = '700 84px "Helvetica Neue",Arial,sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(s, 128, 68); tx.needsUpdate = true; }; clock(); ups.push(clock);
-      // 時計の両面は1枚の画像を共有する。地図を破棄するときだけここで解放する
-      const faces = [];
-      disposeClock = () => {
-        for (const m of faces) m.dispose();
-        tx.dispose();
-      };
-      for (const o of [7, -7]) { const pl = new THREE.PlaneGeometry(21, 10.5), m = new THREE.MeshBasicMaterial({ map: tx, side: THREE.FrontSide, toneMapped: false }); faces.push(m); m.color.setScalar(1.5); const q = add(pl, m, {}); const v = at(0, 0, o); q.position.copy(v); q.rotation.y = o > 0 ? Math.PI / 2 - az + Math.PI / 2 * 0 : 0; q.lookAt(v.clone().add(new THREE.Vector3(uz * o, 0, -ux * o))); }
+      textures.push(tx); // 表裏の時計が共有する画像は1枚だけ。
+      for (const o of [7, -7]) { const pl = new THREE.PlaneGeometry(21, 10.5), m = new THREE.MeshBasicMaterial({ map: tx, side: THREE.FrontSide, toneMapped: false }); m.color.setScalar(1.5); const q = add(pl, m, {}); const v = at(0, 0, o); q.position.copy(v); q.rotation.y = o > 0 ? Math.PI / 2 - az + Math.PI / 2 * 0 : 0; q.lookAt(v.clone().add(new THREE.Vector3(uz * o, 0, -ux * o))); }
     }
     { // 横浜ベイブリッジ
       const [cx, cz] = M.baybridge, dx = .535, dz = -.845, nx = -dz, nz = dx, at = (s, y, o = 0) => V(cx + dx * s + nx * o, y, cz + dz * s + nz * o);
@@ -147,5 +142,5 @@ export function landmarks(N, city, eye, map) {
     const m = N.mat({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: {}, vertexShader: `attribute vec4 aL;uniform float uPx,uDpr,uLit;varying vec3 vC;varying float vG;void main(){vec4 v=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*v;float s=uPx*2.1*aL.w/max(1.,-v.z),mn=1.6*uDpr;gl_PointSize=clamp(s,mn,26.*uDpr);vC=aL.rgb*min(1.,s/mn+.3)*mix(.6,1.,clamp(uLit+.2,0.,1.));vG=smoothstep(5.,16.,gl_PointSize/uDpr);}`, fragmentShader: `varying vec3 vC;varying float vG;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;gl_FragColor=vec4(vC*exp(-r*r*mix(3.,7.,vG)),1.);}` });
     const o = new THREE.Points(g, m); o.frustumCulled = false; o.renderOrder = 6; G.add(o); const u = ups.slice(); ups.length = 0; ups.push(t => { u.forEach(f => f(t, p)); if (u.length) pa.needsUpdate = true; });
   }
-  return { group: G, disposeClock, update: t => ups.forEach(f => f(t)) };
+  return { group: G, textures, update: t => ups.forEach(f => f(t)) };
 }
