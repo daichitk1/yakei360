@@ -16,8 +16,8 @@ export const TIMES = [
   { top: 0x030712, mid: 0x07111f, hor: 0x15212e, glow: 0x231f1d, amb: .07, lit: .34, street: .8, star: 1, exp: 1.16 }
 ];
 
-export async function readBin(url, onProgress) {
-  const r = await fetch(url);
+export async function readBin(url, onProgress, signal) {
+  const r = await fetch(url, { signal });
   if (!r.ok) throw new Error('data ' + r.status);
   const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = [];
   let n = 0;
@@ -32,7 +32,7 @@ export async function readBin(url, onProgress) {
   const len = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))), base = 4 + len;
   const T = { i2: Int16Array, u1: Uint8Array, u2: Uint16Array, u4: Uint32Array };
   const get = k => { const m = head.m[k]; if (!m) return null; return m.length === 3 ? new T[m[2]](buf, base + m[0], m[1]) : new Uint8Array(buf, base + m[0], m[1]); };
-  return { head, get };
+  return { head, get, bytes: buf.byteLength };
 }
 export const texFrom = async bytes => {
   const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }), { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
@@ -191,8 +191,11 @@ export class Night {
       fragmentShader: SKY + `uniform sampler2D t0;uniform float uAmb,uStreet;varying vec2 vU;varying float vK,vD;varying vec3 vW;void main(){vec4 t=texture2D(t0,vU);if(t.a<.42)discard;float lf=step(t.r,.3),l=t.g;vec3 al=mix(vec3(.13,.10,.08),mix(vec3(.05,.085,.055),vec3(.09,.115,.06),vK)*(.35+1.1*l),lf);vec3 sk=mix(uHor,uMid,.5)*uAmb*1.5;float lo=exp(-vU.y*2.2);vec3 c=al*(sk*(.6+.8*l)+vec3(1.,.70,.40)*uStreet*(.95*lo*(.4+.6*l)+.06));gl_FragColor=vec4(c,1.);}` });
     const o = new THREE.Mesh(g, m); o.frustumCulled = false; return o;
   }
-  async load(bin, city, eye) {
-    this.clear(); const { head, get } = bin, G = this.group = new THREE.Group(), q = head.q; this.eye = head.eye; this.city = city;
+  async load(bin, city, eye, signal) {
+    const { head, get } = bin;
+    const [a, b] = await Promise.all([texFrom(get('g0t')), texFrom(get('g1t'))]);
+    if (signal?.aborted) { a.dispose(); b.dispose(); return; }
+    this.clear(); const G = this.group = new THREE.Group(), q = head.q; this.eye = head.eye; this.city = city;
     const reflG = this.reflG = new THREE.Group(); G.add(reflG);
     for (const k of ['n', 'f']) {
       const p = get(k + 'p'); if (!p) continue;
@@ -205,7 +208,6 @@ export class Night {
     }
     if (get('cp')) { const g = new THREE.BufferGeometry(), p = get('cp'); g.setAttribute('aP', new THREE.BufferAttribute(p, 3)); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aC', new THREE.BufferAttribute(get('ca'), 4)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); const o = this.carPts = new THREE.Points(g, this.carMat()); o.frustumCulled = false; o.renderOrder = 5; G.add(o); }
     if (get('tr')) G.add(this.trees(get('tr')));
-    const [a, b] = await Promise.all([texFrom(get('g0t')), texFrom(get('g1t'))]);
     const box = k => [q[k][0], q[k][1], q[k][2] * q[k][3]], gm = this.groundMat(a, b, box('g0'), box('g1')); gm.uniforms.uEyeY.value = this.eye[1]; this.gm = gm;
     const mk = (k, hole) => {
       const [x0, z0, n, d] = q[k], h = get(k + 'h'), N = n + 1, P = new Float32Array(N * N * 3), I = []; const hx = q.g0[0] + 14, hz = q.g0[1] + 14, hs = q.g0[2] * q.g0[3] - 28;
@@ -221,7 +223,25 @@ export class Night {
     this.fore = foreground(this, head.fg, get('rl')); if (this.fore) G.add(this.fore);
     this.u.uFogD.value = 20000;
   }
-  clear() { if (!this.group) return; this.fore = null; this.scene.remove(this.group); this.group.traverse(o => { o.geometry?.dispose(); const m = o.material; if (m) { for (const k in m.uniforms) { const v = m.uniforms[k].value; if (v?.isTexture && v !== this.refl.texture && v !== this.treeTex && !(this.u[k] && this.u[k].value === v)) v.dispose(); } m.map?.dispose(); m.dispose(); } }); this.group = null; }
+  clear() {
+    if (!this.group) return;
+    this.scene.remove(this.group);
+    // 地面の内外で共有するマテリアルとその画像は一度だけ解放する
+    const materials = new Set();
+    this.group.traverse(o => {
+      o.geometry?.dispose();
+      if (o.material) materials.add(o.material);
+    });
+    for (const m of materials) {
+      for (const k in m.uniforms) {
+        const v = m.uniforms[k].value;
+        if (v?.isTexture && v !== this.refl.texture && v !== this.treeTex && v !== this.u[k]?.value) v.dispose();
+      }
+      m.map?.dispose();
+      m.dispose();
+    }
+    this.group = this.fore = this.ground = this.gm = this.reflG = this.lm = null;
+  }
   size(w, h, dpr) {
     this.w = w; this.h = h; this.dpr = dpr; this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
     const k = this.small ? .5 : .6; this.refl.setSize(Math.round(w * dpr * k), Math.round(h * dpr * k)); this.bloom.resolution.set(w * dpr / 2, h * dpr / 2);

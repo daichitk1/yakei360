@@ -18,25 +18,42 @@ export class Sky {
   }
   mat(o) { const m = this.N.mat({ ...o, uniforms: { ...(o.uniforms || {}) } }); Object.assign(m.uniforms, this.v); return m; }
   async far() {
-    if (this._far) return this._far; return this._far = (async () => { const { head, get } = await readBin('data/sky-far.json'); return { head, fp: get('fp'), fc: get('fc'), t: await texFrom(get('t')) }; })();
+    if (this._far) return this._far; return this._far = (async () => { const { head, get } = await readBin('data/sky-far.json'); return { head, fp: get('fp'), fc: get('fc'), t: await texFrom(get('t')) }; })().catch(e => { this._far = null; throw e; });
   }
-  async open(city, onP) {
-    if (!this.data[city]) {
-      const [b, F] = await Promise.all([readBin(`data/sky-${city}-${this.small ? 's' : 'a'}.json`, onP), this.far()]);
-      if (this.small) for (const k of Object.keys(this.data)) if (k !== city) this.drop(k); this.data[city] = await this.build(city, b, F);
-      if (!this.small) this.near(city);
+  // 展開後の都市別データ量。共通の遠景、GPU 上のサイズは含まない。
+  trim() {
+    const entries = Object.values(this.data);
+    if (entries.length > (this.small ? 1 : 2) || entries.reduce((n, d) => n + d.bytes, 0) > (this.small ? 16 : 32) * 1024 ** 2) {
+      for (const d of entries) if (d.city !== this.city) this.drop(d.city);
     }
-    this.city = city; this.scene = this.data[city].S; return this.data[city];
+  }
+  async open(city, onP, signal, metadata) {
+    if (!this.data[city]) {
+      const [b, F] = await Promise.all([readBin(`data/sky-${city}-${this.small ? 's' : 'a'}.json`, onP, signal), this.far(), metadata]);
+      signal?.throwIfAborted();
+      const d = await this.build(city, b, F);
+      if (signal?.aborted) { this.dispose(d); return; }
+      d.bytes = b.bytes;
+      this.data[city] = d;
+    } else await metadata;
+    signal?.throwIfAborted();
+    this.city = city; this.trim();
+    if (!this.small) this.near(city);
+    this.scene = this.data[city].S; return this.data[city];
   }
 
   // 低い建物・航空写真・木。スマホでは飛ぶときに初めて読む
   near(city = this.city) {
     const D = this.data[city]; if (!D || D.more) return D?.more; const ok = () => this.data[city] === D;
-    D.more = (async () => { for (const k of city === 'tokyo' && !this.small ? ['b', 'o'] : ['b']) { const { get } = await readBin(`data/sky-${city}-${k}.json`); if (!ok()) return; this.boxes(D, get, true); this.onMore?.(); } })().catch(e => console.warn(e));
+    D.more = (async () => { for (const k of city === 'tokyo' && !this.small ? ['b', 'o'] : ['b']) { const { get, bytes } = await readBin(`data/sky-${city}-${k}.json`); if (!ok()) return; D.bytes += bytes; this.trim(); if (!ok()) return; this.boxes(D, get, true); this.onMore?.(); } })().catch(e => console.warn(e));
     D.ph = (this.small ? D.more : Promise.resolve()).then(() => ok() && !this.lite && this.photo(D)).catch(e => console.warn(e)); return D.more;
   }
   drop(city) {
-    const D = this.data[city]; if (!D) return; delete this.data[city]; D.S.traverse(o => o.geometry?.dispose()); for (const k of ['l0', 'l1', 'm0', 'm1', 'tP']) { const t = D.T[k].value; if (t && t !== this._g) t.dispose(); } D.tw?.dispose(); D.tiles.length = 0; if (this.scene === D.S) this.scene = null;
+    const D = this.data[city]; if (!D) return; delete this.data[city]; this.dispose(D);
+  }
+  dispose(D) {
+    D.lm.disposeClock?.();
+    D.S.traverse(o => o.geometry?.dispose()); for (const k of ['l0', 'l1', 'm0', 'm1', 'tP']) { const t = D.T[k].value; if (t && t !== this._g) t.dispose(); } D.tw?.dispose(); D.tiles.length = 0; if (this.scene === D.S) this.scene = null;
   }
 
   /* ───────── 組み立て ───────── */
@@ -52,7 +69,7 @@ export class Sky {
   }
   grey() { if (!this._g) { this._g = new THREE.DataTexture(new Uint8Array([140, 140, 140, 255]), 1, 1); this._g.needsUpdate = true; } return this._g; }
   async photo(D) { // 航空写真と木は、街が出てから読む
-    const { head, get } = await readBin(`data/photo-${D.city}${this.small ? '-s' : ''}.json`), T = D.T, tx = await texFrom(get('t')); if (this.data[D.city] !== D) { tx.dispose(); return; } T.tP.value = tx; T.tP.value.anisotropy = this.small ? 4 : 16; T.bP.value.set(...head.b, 1); this.trees(D, get('tr')); this.onMore?.();
+    const { head, get, bytes } = await readBin(`data/photo-${D.city}${this.small ? '-s' : ''}.json`), T = D.T, tx = await texFrom(get('t')); D.bytes += bytes; this.trim(); if (this.data[D.city] !== D) { tx.dispose(); return; } T.tP.value = tx; T.tP.value.anisotropy = this.small ? 4 : 16; T.bP.value.set(...head.b, 1); this.trees(D, get('tr')); this.onMore?.();
   }
   trees(D, tr) {
     const n = tr.length / 3, G = D.gh, [d, nx, nz] = D.head.gd, [X0, Z0] = D.box, TS = D.head.ts, K = new Map(); for (let i = 0; i < n; i++) { const x = tr[i * 3] / 3, z = tr[i * 3 + 1] / 3, u = Math.max(0, Math.min(nx, Math.round((x - X0) / d))), v = Math.max(0, Math.min(nz, Math.round((z - Z0) / d))), k = Math.floor((x - X0) / TS) + Math.floor((z - Z0) / TS) * 1000; let a = K.get(k); if (!a) K.set(k, a = []); a.push(x, G[v * (nx + 1) + u] / 10, z, tr[i * 3 + 2] / 20); }
