@@ -1,6 +1,6 @@
 // 上空から見る街：PLATEAUの建物の台帳を、GPUで組み立てて描く
 import * as THREE from 'three';
-import { readBin, texFrom } from './scene.js';
+import { decodeTextures, disposeSceneResources, readBin, texFrom } from './scene.js';
 import { landmarks } from './landmarks.js';
 import { HASH, SKY, AIRU, BEND, FACADE } from './air.js';
 import { MARKS } from './marks.js';
@@ -18,32 +18,58 @@ export class Sky {
   }
   mat(o) { const m = this.N.mat({ ...o, uniforms: { ...(o.uniforms || {}) } }); Object.assign(m.uniforms, this.v); return m; }
   async far() {
-    if (this._far) return this._far; return this._far = (async () => { const { head, get } = await readBin('data/sky-far.json'); return { head, fp: get('fp'), fc: get('fc'), t: await texFrom(get('t')) }; })();
+    if (this._far) return this._far; return this._far = (async () => { const { head, get } = await readBin('data/sky-far.json'); return { head, fp: get('fp'), fc: get('fc'), t: await texFrom(get('t')) }; })().catch(e => { this._far = null; throw e; });
   }
-  async open(city, onP) {
-    if (!this.data[city]) {
-      const [b, F] = await Promise.all([readBin(`data/sky-${city}-${this.small ? 's' : 'a'}.json`, onP), this.far()]);
-      if (this.small) for (const k of Object.keys(this.data)) if (k !== city) this.drop(k); this.data[city] = await this.build(city, b, F);
-      if (!this.small) this.near(city);
+  // 展開後の都市別データ量。共通の遠景、GPU 上のサイズは含まない。
+  trim() {
+    const entries = Object.values(this.data);
+    if (entries.length > (this.small ? 1 : 2) || entries.reduce((n, d) => n + d.bytes, 0) > (this.small ? 16 : 32) * 1024 ** 2) {
+      for (const d of entries) if (d.city !== this.city) this.drop(d.city);
     }
-    this.city = city; this.scene = this.data[city].S; return this.data[city];
+  }
+  async open(city, onP, signal, metadata) {
+    if (!this.data[city]) {
+      const [b, F] = await Promise.all([readBin(`data/sky-${city}-${this.small ? 's' : 'a'}.json`, onP, signal), this.far(), metadata]);
+      signal?.throwIfAborted();
+      const d = await this.build(city, b, F);
+      if (signal?.aborted) { this.dispose(d); return; }
+      d.bytes = b.bytes;
+      this.data[city] = d;
+    } else await metadata;
+    signal?.throwIfAborted();
+    this.city = city; this.trim();
+    if (!this.small) this.near(city);
+    this.scene = this.data[city].S; return this.data[city];
   }
 
   // 低い建物・航空写真・木。スマホでは飛ぶときに初めて読む
   near(city = this.city) {
     const D = this.data[city]; if (!D || D.more) return D?.more; const ok = () => this.data[city] === D;
-    D.more = (async () => { for (const k of city === 'tokyo' && !this.small ? ['b', 'o'] : ['b']) { const { get } = await readBin(`data/sky-${city}-${k}.json`); if (!ok()) return; this.boxes(D, get, true); this.onMore?.(); } })().catch(e => console.warn(e));
+    D.more = (async () => { for (const k of city === 'tokyo' && !this.small ? ['b', 'o'] : ['b']) { const { get, bytes } = await readBin(`data/sky-${city}-${k}.json`); if (!ok()) return; D.bytes += bytes; this.trim(); if (!ok()) return; this.boxes(D, get, true); this.onMore?.(); } })().catch(e => console.warn(e));
     D.ph = (this.small ? D.more : Promise.resolve()).then(() => ok() && !this.lite && this.photo(D)).catch(e => console.warn(e)); return D.more;
   }
   drop(city) {
-    const D = this.data[city]; if (!D) return; delete this.data[city]; D.S.traverse(o => o.geometry?.dispose()); for (const k of ['l0', 'l1', 'm0', 'm1', 'tP']) { const t = D.T[k].value; if (t && t !== this._g) t.dispose(); } D.tw?.dispose(); D.tiles.length = 0; if (this.scene === D.S) this.scene = null;
+    const D = this.data[city]; if (!D) return; delete this.data[city]; this.dispose(D);
+  }
+  dispose(data) {
+    if (this.scene === data.S) this.scene = null;
+    if (this.N.pass?.scene === data.S) this.N.pass.scene = this.N.scene;
+    // 遠景・看板・仮画像は都市をまたいで使う。l1/m1 は l0/m0 と同じ場合がある。
+    const textures = [...data.lm.textures];
+    if (data.tw) textures.push(data.tw);
+    for (const key of ['l0', 'l1', 'm0', 'm1', 'tP']) {
+      const texture = data.T[key].value;
+      if (texture && texture !== this._g) textures.push(texture);
+    }
+    disposeSceneResources(data.S, textures);
+    data.tiles.length = 0;
   }
 
   /* ───────── 組み立て ───────── */
   async build(city, { head, get }, F) {
     const N = this.N, S = new THREE.Scene(), D = { S, head, city, tiles: [], pts: [], lm: null }, [X0, Z0, SX, SZ] = head.box; D.box = head.box;
     const refl = D.refl = new THREE.Group(); S.add(refl); D.vis = new THREE.Group(); S.add(D.vis);
-    const [l0, m0, l1, m1] = await Promise.all(['l0', 'm0', 'l1', 'm1'].map(k => get(k) ? texFrom(get(k)) : null)), ins = head.ins || [0, 0, 1];
+    const [l0, m0, l1, m1] = await decodeTextures(['l0', 'm0', 'l1', 'm1'].map(get)), ins = head.ins || [0, 0, 1];
     const off = (a, b) => [F.head.c[0] - F.head.O[city][0], -(F.head.c[1] - F.head.O[city][1])], fo = off();
     this.fb = this.fb || {}; const T = D.T = { l0: { value: l0 }, l1: { value: l1 || l0 }, m0: { value: m0 }, m1: { value: m1 || m0 }, b0: { value: new THREE.Vector4(X0, Z0, head.S, 1) }, b1: { value: new THREE.Vector4(...ins, l1 ? 1 : 0) }, tF: { value: F.t }, bF: { value: new THREE.Vector4(fo[0] - F.head.R, fo[1] - F.head.R, F.head.R * 2, 1) }, bX: { value: new THREE.Vector4(X0, Z0, SX, SZ) }, tP: { value: this.grey() }, tS: { value: signTex(this.small) }, bP: { value: new THREE.Vector4(0, 0, 1, 0) } };
     this.sky(D); this.ground(D, get, T); this.boxes(D, get, false); this.polys(D, get, T); this.lamps(D, get); this.ways(D, get); this.farPts(D, F, fo); this.air(D);
@@ -52,7 +78,21 @@ export class Sky {
   }
   grey() { if (!this._g) { this._g = new THREE.DataTexture(new Uint8Array([140, 140, 140, 255]), 1, 1); this._g.needsUpdate = true; } return this._g; }
   async photo(D) { // 航空写真と木は、街が出てから読む
-    const { head, get } = await readBin(`data/photo-${D.city}${this.small ? '-s' : ''}.json`), T = D.T, tx = await texFrom(get('t')); if (this.data[D.city] !== D) { tx.dispose(); return; } T.tP.value = tx; T.tP.value.anisotropy = this.small ? 4 : 16; T.bP.value.set(...head.b, 1); this.trees(D, get('tr')); this.onMore?.();
+    const { head, get, bytes } = await readBin(`data/photo-${D.city}${this.small ? '-s' : ''}.json`);
+    if (this.data[D.city] !== D) return;
+    D.bytes += bytes;
+    this.trim();
+    if (this.data[D.city] !== D) return;
+    const texture = await texFrom(get('t'));
+    if (this.data[D.city] !== D) {
+      texture.dispose();
+      return;
+    }
+    D.T.tP.value = texture;
+    texture.anisotropy = this.small ? 4 : 16;
+    D.T.bP.value.set(...head.b, 1);
+    this.trees(D, get('tr'));
+    this.onMore?.();
   }
   trees(D, tr) {
     const n = tr.length / 3, G = D.gh, [d, nx, nz] = D.head.gd, [X0, Z0] = D.box, TS = D.head.ts, K = new Map(); for (let i = 0; i < n; i++) { const x = tr[i * 3] / 3, z = tr[i * 3 + 1] / 3, u = Math.max(0, Math.min(nx, Math.round((x - X0) / d))), v = Math.max(0, Math.min(nz, Math.round((z - Z0) / d))), k = Math.floor((x - X0) / TS) + Math.floor((z - Z0) / TS) * 1000; let a = K.get(k); if (!a) K.set(k, a = []); a.push(x, G[v * (nx + 1) + u] / 10, z, tr[i * 3 + 2] / 20); }
@@ -88,7 +128,7 @@ export class Sky {
     const at = (a, r) => { const c = Math.cos(a), s = Math.sin(a), b = 1 / Math.max(Math.abs(c) / hx, Math.abs(s) / hz), e = Math.max(hx, hz), w = Math.min(1, (r - 1) / .8), q = b * (1 - w) + e * w; return [cx + c * q * r, cz + s * q * r]; };
     for (const r of R) for (let i = 0; i < n; i++) { const [x, z] = at((i + .5) / n * 6.28319, r); Q.push(x, 0, z); }
     for (let j = 0; j + 1 < R.length; j++) for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + (i + 1) % n; J.push(a, b, a + n, b, b + n, a + n); }
-    const m = this.gm = this.mat({
+    const m = D.groundMaterial = this.mat({
       side: THREE.DoubleSide, uniforms: { ...T, uRef: { value: this.N.refl.texture }, uTM: { value: this.tm = this.tm || new THREE.Matrix4() } },
       vertexShader: BEND + `uniform mat4 uTM;varying vec3 vW;varying vec4 vR;void main(){vW=position;vec3 p=bend(position);vR=uTM*vec4(p.x,p.y,p.z,1.);gl_Position=${PV}vec4(p,1.);}`,
       fragmentShader: HASH + SKY + AIRU + PHOTO + `uniform sampler2D l0,l1,m0,m1,tF,uRef;uniform vec4 b0,b1,bF,bX;uniform float uStreet,uAmb,uLit;varying vec3 vW;varying vec4 vR;
@@ -262,7 +302,7 @@ export class Sky {
     const CAR = PATH + `float drive(vec4 a,vec4 b,out float br){float v=a.w,L=b.w;br=0.;float s;if(b.z>=3.)s=v*uTime;else{float T=62.+20.*h1(vec2(a.x,b.y)),x=uTime/T+h1(vec2(a.x,3.)),n=floor(x),f=x-n,g=.60;float D=v*T*g*.86;float q=clamp(f/g,0.,1.);s=D*(n+q-sin(6.2832*q)/6.2832*.55);br=smoothstep(.62,.74,q)*(1.-step(.985,f));}return fract(a.z+b.y*s/L);}`;
     const ga = new THREE.BufferAttribute(new Float32Array(A), 4), gb = new THREE.BufferAttribute(new Float32Array(B), 4), nC = A.length / 4;
     { const g = new THREE.BufferGeometry(); g.setAttribute('aA', ga); g.setAttribute('aB', gb); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nC * 3), 3)); const m = this.ptMat(`float br;float u=drive(aA,aB,br);vec3 p,t;onPath(aA.x,aA.y,u,p,t);vec3 n=normalize(vec3(-t.z,0.,t.x));p+=n*aB.x*1.;p.y+=.75;vec3 hd=t*aB.y;vec3 q=normalize(cameraPosition-p);float f=dot(hd,q);float red=smoothstep(.25,-.25,f);float hh=h1(aA.xz*3.7);vec3 c=mix(mix(vec3(1.,.90,.74),vec3(.88,.95,1.),step(.45,hh)),vec3(1.,.075,.03),red);float env=smoothstep(0.,.02,u)*smoothstep(1.,.98,u);float ty=fract(aB.z);if(hh>.965&&red>.5)c=vec3(1.,.72,.30);
-        float dn=clamp(cameraPosition.y/900.,0.,1.);put(p+hd*2.1*sign(f),c,env*mix(mix(1.5,.62*(1.+1.7*br),red)*(.30+.70*abs(f)),.62,.35*dn),.42,2.4);`, 'attribute vec4 aA,aB;' + CAR, U); const x = this.carP = new THREE.Points(g, m); x.frustumCulled = false; x.renderOrder = 5; D.refl.add(x); D.cars = x; }
+        float dn=clamp(cameraPosition.y/900.,0.,1.);put(p+hd*2.1*sign(f),c,env*mix(mix(1.5,.62*(1.+1.7*br),red)*(.30+.70*abs(f)),.62,.35*dn),.42,2.4);`, 'attribute vec4 aA,aB;' + CAR, U); const x = new THREE.Points(g, m); x.frustumCulled = false; x.renderOrder = 5; D.refl.add(x); D.cars = x; }
     { // 近くで見る車：車体と、路面に落ちる前照灯
       const pos = new THREE.Float32BufferAttribute([-.5, 0, -.5, .5, 0, -.5, .5, 0, .5, -.5, 0, .5], 3), qi = new THREE.BufferAttribute(new Uint16Array([0, 2, 1, 0, 3, 2]), 1);
       const m = this.mat({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: U, vertexShader: HASH + BEND + 'uniform float uTime;attribute vec4 aA,aB;' + CAR + `varying vec2 vQ;varying float vB,vE,vK;varying vec3 vP;void main(){float br;float u=drive(aA,aB,br);vec3 p,t;onPath(aA.x,aA.y,u,p,t);vec3 n=normalize(vec3(-t.z,0.,t.x));p+=n*aB.x;vec3 hd=normalize(t*aB.y),sd=normalize(vec3(-hd.z,0.,hd.x));float d=distance(p,cameraPosition);vQ=vec2(position.x*9.,position.z*34.+11.);vec3 w=p+sd*vQ.x+hd*vQ.y;w.y+=.55;vP=w;vB=br;vK=h1(aA.xz*3.7);vE=smoothstep(0.,.02,u)*smoothstep(1.,.98,u)*(1.-smoothstep(650.,1000.,d));if(vE<.01){gl_Position=vec4(2.,2.,2.,1.);return;}vec3 q=cameraPosition-w;gl_Position=${PV}vec4(bend(w+q*min(.2,.8/d)),1.);}`,
@@ -346,7 +386,7 @@ export class Sky {
   frame(N) {
     const u = N.u, D = this.data[this.city], c = this.cam, r = N.r; u.uAlt0.value = 0; this.w = N.w; this.h = N.h; if (this.fly) this.placeFly(N.w, N.h); else this.place(N.w, N.h);
     u.uPx.value = N.h * N.dpr / (2 * Math.tan(c.fov * Math.PI / 360)); D.lm.update(u.uTime.value, N); this.lod(D); const alt = c.position.y; const lg = this.v.uLong.value > 0; if (D.trail) { D.trail.visible = lg; D.cars.visible = !lg; } if (D.near) for (const e of D.near) { const q = e.hw ? 0 : Math.hypot(e.cx - c.position.x, e.cz - c.position.z) - D.head.ts * .95; if (e.c) { e.c.visible = alt < 900 && !lg && q < 1000; e.b.visible = alt < 560 && !lg && q < 620; } if (e.p) e.p.visible = alt < 420 && q < 460; }
-    { let made = 0; for (const t of D.tiles) { const q = Math.hypot(t.cx - c.position.x, t.cz - c.position.z) - D.head.ts * .72, on = !!this.fly && alt < 900 && q < 1150; if (on && !t.s && D.rg && !made) { this.dress(D, t); made = 1; this.onMore?.(); } if (t.sg) t.sg.visible = on; } } if (D.line) D.line.visible = alt < 1300; if (D.tree) for (const t of D.tree) t.o.visible = alt < 1900 && Math.hypot(t.cx - c.position.x, t.cz - c.position.z) < 2300 + D.head.ts * .72; if (D.gear) for (const t of D.gear) { const d = Math.hypot(Math.max(0, Math.hypot(t.cx - c.position.x, t.cz - c.position.z) - D.head.ts * .72), 0) / Math.min(1, this.q + .1); t.m.visible = alt < 1500 && d < 2000; t.g.instanceCount = d < 850 ? t.n : t.big; } this.gm.uniforms.uRef.value = N.refl.texture;
+    { let made = 0; for (const t of D.tiles) { const q = Math.hypot(t.cx - c.position.x, t.cz - c.position.z) - D.head.ts * .72, on = !!this.fly && alt < 900 && q < 1150; if (on && !t.s && D.rg && !made) { this.dress(D, t); made = 1; this.onMore?.(); } if (t.sg) t.sg.visible = on; } } if (D.line) D.line.visible = alt < 1300; if (D.tree) for (const t of D.tree) t.o.visible = alt < 1900 && Math.hypot(t.cx - c.position.x, t.cz - c.position.z) < 2300 + D.head.ts * .72; if (D.gear) for (const t of D.gear) { const d = Math.hypot(Math.max(0, Math.hypot(t.cx - c.position.x, t.cz - c.position.z) - D.head.ts * .72), 0) / Math.min(1, this.q + .1); t.m.visible = alt < 1500 && d < 2000; t.g.instanceCount = d < 850 ? t.n : t.big; } D.groundMaterial.uniforms.uRef.value = N.refl.texture;
     // 水面の映り込み
     const M = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1), m = this.mir; m.projectionMatrix.copy(c.projectionMatrix); m.projectionMatrixInverse.copy(c.projectionMatrixInverse); m.matrixWorldInverse.multiplyMatrices(c.matrixWorldInverse, M); m.matrixWorld.copy(m.matrixWorldInverse).invert(); m.matrixWorldAutoUpdate = false;
     D.vis.visible = false; u.uRef1.value = .8; const hq = u.uHQ.value; u.uHQ.value = 0; const tm = r.toneMapping; r.toneMapping = THREE.NoToneMapping; r.setRenderTarget(N.refl); r.clear(); r.render(D.S, m); r.setRenderTarget(null); r.toneMapping = tm; D.vis.visible = true; u.uRef1.value = 1; u.uHQ.value = hq; this.tm.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
